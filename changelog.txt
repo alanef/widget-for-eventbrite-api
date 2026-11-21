@@ -1,3 +1,7 @@
+= 6.10.0 =
+* Added: show the events at a venue from EventKiln, with no API key: choose "Venue" in the EventKiln settings and enter the venue's name from its EventKiln page
+* Fixed: the "events could not be refreshed" admin notice now groups old API keys, shows the page each one is used on, and can be dismissed
+
 = 6.9.2 =
 * Security: improved security
 * Changed: event descriptions and summaries are now cleaned before they are shown in lists, calendars and pop-ups. Formatting, links, images and embedded videos are kept; script and style blocks in a description are removed. Summaries are shown as plain text
@@ -37,7 +41,7 @@
 * Fixed: sites with no Eventbrite key, such as those using only EventKiln, no longer call the Eventbrite API with an empty key and log "Authorization header format invalid". The "Eventbite" typo in debug log messages is also fixed
 
 = 6.8.0 =
-* Security: the plugin no longer bundles symfony/process 3.4, kriswallsmith/assetic or robloach/component-installer. They came in only to install the calendar files, were never used, and symfony/process has known Windows advisories (CVE-2024-51736, CVE-2026-24739) that security scanners would flag. The calendar files are unchanged
+* Security: improved security
 * Added: show events from EventKiln alongside your Eventbrite events, or on their own with no Eventbrite key. Add your EventKiln API key under Settings, EventKiln. EventKiln events appear in date order in every layout and the calendar, with prices, tickets left, sold out, not yet on sale and postponed (Pro; postponed once EventKiln supports it), music details and line-up (Pro), and Get Tickets going to the EventKiln ticket selector or to the organiser's own ticket site
 * Added: EventKiln events are fetched in the background on the same schedule as Eventbrite results are cached (once a day, or the Pro Manage Cache setting, or the wfea_eventbrite_cache_expiry filter, never more often than every 5 minutes) and when the settings are saved. The last good copy is kept, so if EventKiln is unreachable or the key is revoked visitors still see the events and the admin gets a notice saying why
 * Added: with the popup option on, Get Tickets for an EventKiln event opens EventKiln's checkout in a pop-up on your site, in every layout and the calendar. The organiser adds the website under EventKiln Settings, Checkout on your own website. If the checkout script is blocked the button still goes to the event page, and it needs no cookie consent as it sets no cookies (Pro Only)
@@ -115,7 +119,7 @@
 * Enable ticket availability display in short_date layout ( Pro Only )
 
 = 6.5.7 =
-* Improve security for block editor and Elementor widget controls
+* Security: improved security
 
 = 6.5.6 =
 * Fix webhook payload URL not persisting after generation (Pro Only)

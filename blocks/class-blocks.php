@@ -3,6 +3,7 @@
 namespace WidgetForEventbriteAPI\Blocks;
 
 use WidgetForEventbriteAPI\FrontEnd\FrontEnd;
+use WidgetForEventbriteAPI\Includes\Eventbrite_Manager;
 use WidgetForEventbriteAPI\Includes\Utilities;
 use WidgetForEventbriteAPI\Includes\Widgets\Elementor\Eventbrite_Widget_Elementor_Helpers;
 defined( 'ABSPATH' ) || exit;
@@ -76,7 +77,12 @@ class Blocks {
         $front_end = new Frontend($this->plugin_name, $this->version, $this->utilities);
         $atts = $this->remove_non_eb_keys( $atts );
         $atts = $this->sanitize_block_strings( $front_end, $atts );
-        $output = $front_end->do_query_template( $atts, $content, $block );
+        $began = Eventbrite_Manager::begin_render_source( 'block' );
+        try {
+            $output = $front_end->do_query_template( $atts, $content, $block );
+        } finally {
+            Eventbrite_Manager::end_render_source( $began );
+        }
         return '<div ' . get_block_wrapper_attributes() . '>' . $output . '</div>';
     }
 

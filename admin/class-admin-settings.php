@@ -54,6 +54,8 @@ class Admin_Settings extends Admin_Pages {
                     'account_type'    => 'standard',
                     'eventkiln_url'   => '',
                     'eventkiln_key'   => '',
+                    'eventkiln_mode'  => 'organiser',
+                    'eventkiln_venue' => '',
                 );
             default:
                 return false;
@@ -569,11 +571,13 @@ Additional shortcode options are available in the  paid for version<br><br>
         $options = get_option( 'widget-for-eventbrite-api-settings', Admin_Settings::option_defaults( 'widget-for-eventbrite-api-settings' ) );
         $url = ( isset( $options['eventkiln_url'] ) ? $options['eventkiln_url'] : '' );
         $key = ( isset( $options['eventkiln_key'] ) ? $options['eventkiln_key'] : '' );
+        $venue = ( isset( $options['eventkiln_venue'] ) ? $options['eventkiln_venue'] : '' );
         $source = EventKiln_Source::get_instance();
+        $is_venue = $source->is_venue_mode();
         $status = $source->get_status();
         $cache = get_option( EventKiln_Source::CACHE_OPTION );
         // Events fetched from a different EventKiln are not shown, so don't report them either.
-        if ( is_array( $cache ) && isset( $cache['source'] ) && $cache['source'] !== $source->get_settings()['url'] ) {
+        if ( is_array( $cache ) && isset( $cache['source'] ) && $cache['source'] !== $source->source_id() ) {
             $cache = false;
         }
         $datetime = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
@@ -663,7 +667,7 @@ Additional shortcode options are available in the  paid for version<br><br>
         }
         ?>
         <p><?php 
-        ( $source->is_configured() ? esc_html_e( 'Show events from EventKiln alongside your Eventbrite events, or on their own. Leave the API key empty to turn EventKiln off.', 'widget-for-eventbrite-api' ) : esc_html_e( 'Leave the API key empty to turn EventKiln off.', 'widget-for-eventbrite-api' ) );
+        ( $source->is_configured() ? esc_html_e( 'Show events from EventKiln alongside your Eventbrite events, or on their own. Leave the API key (or the venue) empty to turn EventKiln off.', 'widget-for-eventbrite-api' ) : esc_html_e( 'Leave the API key (or the venue) empty to turn EventKiln off.', 'widget-for-eventbrite-api' ) );
         ?></p>
         <table class="form-table">
             <tbody>
@@ -696,6 +700,48 @@ Additional shortcode options are available in the  paid for version<br><br>
         }
         ?>
             <tr valign="top">
+                <th scope="row"><?php 
+        esc_html_e( 'Show events from', 'widget-for-eventbrite-api' );
+        ?></th>
+                <td>
+                    <fieldset>
+                        <label><input type="radio" name="widget-for-eventbrite-api-settings[eventkiln_mode]" value="organiser" <?php 
+        checked( !$is_venue );
+        ?>/>
+							<?php 
+        esc_html_e( 'My EventKiln organisation (needs an API key)', 'widget-for-eventbrite-api' );
+        ?></label><br>
+                        <label><input type="radio" name="widget-for-eventbrite-api-settings[eventkiln_mode]" value="venue" <?php 
+        checked( $is_venue );
+        ?>/>
+							<?php 
+        esc_html_e( 'A venue: every public event listed at it, by any organiser (no key needed)', 'widget-for-eventbrite-api' );
+        ?></label>
+                    </fieldset>
+                </td>
+            </tr>
+            <tr valign="top" class="wfea-ek-venue-row">
+                <th scope="row"><label for="wfea-eventkiln-venue"><?php 
+        esc_html_e( 'EventKiln venue', 'widget-for-eventbrite-api' );
+        ?></label></th>
+                <td>
+                    <input type="text" class="regular-text" id="wfea-eventkiln-venue"
+                           name="widget-for-eventbrite-api-settings[eventkiln_venue]"
+                           placeholder="my-village-hall-mytown"
+                           value="<?php 
+        echo esc_attr( $venue );
+        ?>"/>
+                    <p class="description"><?php 
+        esc_html_e( 'Paste the address of the venue\'s page on EventKiln, or just the end of it, e.g. my-village-hall-mytown. Events are refreshed on the schedule.', 'widget-for-eventbrite-api' );
+        ?></p>
+					<?php 
+        if ( $is_venue ) {
+            $this->eventkiln_banner( $source, $status, $cache );
+        }
+        ?>
+                </td>
+            </tr>
+            <tr valign="top" class="wfea-ek-organiser-row">
                 <th scope="row"><label for="wfea-eventkiln-key"><?php 
         esc_html_e( 'EventKiln API key', 'widget-for-eventbrite-api' );
         ?></label></th>
@@ -723,7 +769,9 @@ Additional shortcode options are available in the  paid for version<br><br>
         }
         ?></p>
 					<?php 
-        $this->eventkiln_banner( $source, $status, $cache );
+        if ( !$is_venue ) {
+            $this->eventkiln_banner( $source, $status, $cache );
+        }
         ?>
                 </td>
             </tr>
@@ -754,18 +802,24 @@ Additional shortcode options are available in the  paid for version<br><br>
                         <p class="description"><?php 
             esc_html_e( 'EventKiln events are refreshed in the background as often as your Eventbrite events are cached, once a day unless changed. Save these settings to refresh them now.', 'widget-for-eventbrite-api' );
             ?></p>
+						<?php 
+            if ( !$is_venue ) {
+                ?>
                         <p><a href="<?php 
-            echo esc_url( $source->get_settings()['url'] . '/manage' );
-            ?>" target="_blank" rel="noopener"><?php 
-            esc_html_e( 'Manage your events in EventKiln', 'widget-for-eventbrite-api' );
-            ?> &rarr;</a></p>
+                echo esc_url( $source->get_settings()['url'] . '/manage' );
+                ?>" target="_blank" rel="noopener"><?php 
+                esc_html_e( 'Manage your events in EventKiln', 'widget-for-eventbrite-api' );
+                ?> &rarr;</a></p>
                         <p class="description"><?php 
-            printf( 
-                /* translators: %s: this website's address */
-                esc_html__( 'To let visitors buy tickets in a pop-up without leaving this website (Pro, popup option), add %s in EventKiln under Settings, Checkout on your own website. If your site sends a Content Security Policy, allow the EventKiln site in script-src and frame-src.', 'widget-for-eventbrite-api' ),
-                '<code>' . esc_html( untrailingslashit( home_url( '', ( is_ssl() ? 'https' : 'http' ) ) ) ) . '</code>'
-             );
-            ?></p>
+                printf( 
+                    /* translators: %s: this website's address */
+                    esc_html__( 'To let visitors buy tickets in a pop-up without leaving this website (Pro, popup option), add %s in EventKiln under Settings, Checkout on your own website. If your site sends a Content Security Policy, allow the EventKiln site in script-src and frame-src.', 'widget-for-eventbrite-api' ),
+                    '<code>' . esc_html( untrailingslashit( home_url( '', ( is_ssl() ? 'https' : 'http' ) ) ) ) . '</code>'
+                 );
+                ?></p>
+						<?php 
+            }
+            ?>
                     </td>
                 </tr>
 				<?php 
@@ -958,7 +1012,8 @@ Additional shortcode options are available in the  paid for version<br><br>
         $settings = $this->sanitize_eventkiln( $settings, $options );
         if ( isset( $settings['key'] ) && $this->has_no_eventbrite_key( $settings['key'] ) ) {
             // An EventKiln-only site needs no Eventbrite key, so there is nothing to validate.
-            if ( !empty( $settings['eventkiln_key'] ) ) {
+            $eventkiln_on = ( isset( $settings['eventkiln_mode'] ) && EventKiln_Source::MODE_VENUE === $settings['eventkiln_mode'] ? !empty( $settings['eventkiln_venue'] ) : !empty( $settings['eventkiln_key'] ) );
+            if ( $eventkiln_on ) {
                 if ( !empty( $options['key'] ) && !$this->has_no_eventbrite_key( $options['key'] ) ) {
                     list( $display_eventbrite, $settings ) = $this->clear_cache( $settings );
                 }
@@ -1112,6 +1167,24 @@ Additional shortcode options are available in the  paid for version<br><br>
         $url = EventKiln_Source::effective_url( $stored );
         $key = ( isset( $settings['eventkiln_key'] ) ? trim( sanitize_text_field( $settings['eventkiln_key'] ) ) : '' );
         $source = EventKiln_Source::get_instance();
+        $old_mode = ( isset( $options['eventkiln_mode'] ) && EventKiln_Source::MODE_VENUE === $options['eventkiln_mode'] ? EventKiln_Source::MODE_VENUE : EventKiln_Source::MODE_ORGANISER );
+        $mode = ( isset( $settings['eventkiln_mode'] ) ? ( EventKiln_Source::MODE_VENUE === $settings['eventkiln_mode'] ? EventKiln_Source::MODE_VENUE : EventKiln_Source::MODE_ORGANISER ) : $old_mode );
+        $old_venue = ( isset( $options['eventkiln_venue'] ) ? EventKiln_Source::sanitize_venue( $options['eventkiln_venue'] ) : '' );
+        $venue_in = ( isset( $settings['eventkiln_venue'] ) ? trim( sanitize_text_field( $settings['eventkiln_venue'] ) ) : $old_venue );
+        $venue = EventKiln_Source::sanitize_venue( $venue_in );
+        // Whatever happens below, a failed check puts every EventKiln setting back as it was.
+        $restore = function ( $settings ) use(
+            $old_stored,
+            $old_key,
+            $old_mode,
+            $old_venue
+        ) {
+            $settings['eventkiln_url'] = $old_stored;
+            $settings['eventkiln_key'] = $old_key;
+            $settings['eventkiln_mode'] = $old_mode;
+            $settings['eventkiln_venue'] = $old_venue;
+            return $settings;
+        };
         if ( '' !== $submitted && '' === $stored ) {
             add_settings_error(
                 'wfea-eventkiln',
@@ -1119,9 +1192,7 @@ Additional shortcode options are available in the  paid for version<br><br>
                 esc_html__( 'The EventKiln site URL is not a valid address. The EventKiln settings were not saved.', 'widget-for-eventbrite-api' ),
                 'error'
             );
-            $settings['eventkiln_url'] = $old_stored;
-            $settings['eventkiln_key'] = $old_key;
-            return $settings;
+            return $restore( $settings );
         }
         // Pro's EventKiln webhooks checkbox: on unless turned off.
         if ( isset( $settings['eventkiln_webhooks'] ) ) {
@@ -1129,8 +1200,25 @@ Additional shortcode options are available in the  paid for version<br><br>
         } else {
             $settings['eventkiln_webhooks'] = ( isset( $options['eventkiln_webhooks'] ) ? (int) $options['eventkiln_webhooks'] : 1 );
         }
+        if ( EventKiln_Source::MODE_VENUE === $mode ) {
+            return $this->sanitize_eventkiln_venue( $settings, compact(
+                'old_stored',
+                'old_key',
+                'old_mode',
+                'old_venue',
+                'stored',
+                'url',
+                'venue',
+                'venue_in',
+                'restore'
+            ) );
+        }
+        $settings['eventkiln_mode'] = EventKiln_Source::MODE_ORGANISER;
+        $settings['eventkiln_venue'] = $old_venue;
+        // Coming back from venue mode with the key as it was still needs the key checked and the events fetched.
+        $was_configured = ( EventKiln_Source::MODE_ORGANISER === $old_mode ? '' !== $old_key : '' !== $old_venue );
         if ( '' === $key ) {
-            if ( '' !== $old_key ) {
+            if ( $was_configured ) {
                 $source->forget();
                 Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
             }
@@ -1157,9 +1245,7 @@ Additional shortcode options are available in the  paid for version<br><br>
                  ),
                 'error'
             );
-            $settings['eventkiln_url'] = $old_stored;
-            $settings['eventkiln_key'] = $old_key;
-            return $settings;
+            return $restore( $settings );
         }
         $settings['eventkiln_url'] = $stored;
         $settings['eventkiln_key'] = $key;
@@ -1205,6 +1291,88 @@ Additional shortcode options are available in the  paid for version<br><br>
             'wfea_eventkiln_settings_saved',
             $url,
             $key,
+            $settings
+        );
+        return $settings;
+    }
+
+    /**
+     * Venue mode: check the venue has a public EventKiln feed by fetching it. No key is needed or sent.
+     *
+     * @param array $settings Submitted settings.
+     * @param array $ctx      Values worked out by sanitize_eventkiln().
+     */
+    private function sanitize_eventkiln_venue( $settings, $ctx ) {
+        $source = EventKiln_Source::get_instance();
+        $restore = $ctx['restore'];
+        // The key is kept, unused, so switching back to the organisation needs no new key.
+        $settings['eventkiln_key'] = $ctx['old_key'];
+        $settings['eventkiln_mode'] = EventKiln_Source::MODE_VENUE;
+        if ( '' !== $ctx['venue_in'] && '' === $ctx['venue'] ) {
+            add_settings_error(
+                'wfea-eventkiln',
+                'wfea-eventkiln-venue',
+                esc_html__( 'That is not an EventKiln venue name. Copy it from the end of the venue\'s page address on EventKiln, e.g. my-village-hall-mytown. The EventKiln settings were not saved.', 'widget-for-eventbrite-api' ),
+                'error'
+            );
+            return $restore( $settings );
+        }
+        if ( '' === $ctx['venue'] ) {
+            $was_configured = ( EventKiln_Source::MODE_ORGANISER === $ctx['old_mode'] ? '' !== $ctx['old_key'] : '' !== $ctx['old_venue'] );
+            if ( $was_configured ) {
+                $source->forget();
+                Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
+            }
+            $settings['eventkiln_url'] = $ctx['stored'];
+            $settings['eventkiln_venue'] = '';
+            do_action(
+                'wfea_eventkiln_settings_saved',
+                $ctx['url'],
+                '',
+                $settings
+            );
+            return $settings;
+        }
+        // A failed check must not leave its error showing against the settings that are kept.
+        $status_before = get_option( EventKiln_Source::STATUS_OPTION );
+        $refreshed = $source->refresh( $ctx['url'], null, $ctx['venue'] );
+        if ( is_wp_error( $refreshed ) ) {
+            if ( false === $status_before ) {
+                delete_option( EventKiln_Source::STATUS_OPTION );
+            } else {
+                update_option( EventKiln_Source::STATUS_OPTION, $status_before, false );
+            }
+            add_settings_error(
+                'wfea-eventkiln',
+                'wfea-eventkiln-failed',
+                sprintf( 
+                    /* translators: %s: reason from EventKiln */
+                    esc_html__( 'The EventKiln settings were not saved: %s', 'widget-for-eventbrite-api' ),
+                    $refreshed->get_error_message()
+                 ),
+                'error'
+            );
+            return $restore( $settings );
+        }
+        $settings['eventkiln_url'] = $ctx['stored'];
+        $settings['eventkiln_venue'] = $ctx['venue'];
+        $cache = get_option( EventKiln_Source::CACHE_OPTION );
+        add_settings_error(
+            'wfea-eventkiln',
+            'wfea-eventkiln-ok',
+            sprintf( 
+                /* translators: 1: venue name 2: number of events */
+                esc_html__( 'Connected to %1$s on EventKiln and fetched %2$d upcoming events.', 'widget-for-eventbrite-api' ),
+                esc_html( ( is_array( $cache ) && isset( $cache['organisation'] ) && '' !== $cache['organisation'] ? $cache['organisation'] : $ctx['venue'] ) ),
+                ( is_array( $cache ) && is_array( $cache['events'] ) ? count( $cache['events'] ) : 0 )
+             ),
+            'success'
+        );
+        // No key: Pro takes this as "no webhooks" and removes any subscription.
+        do_action(
+            'wfea_eventkiln_settings_saved',
+            $ctx['url'],
+            '',
             $settings
         );
         return $settings;

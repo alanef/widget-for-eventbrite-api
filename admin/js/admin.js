@@ -36,6 +36,15 @@
 
         $(function () {
 
+            // EventKiln: show the API key row or the venue row, to match the chosen source.
+            function wfeaEkMode() {
+                const venue = $('input[name="widget-for-eventbrite-api-settings[eventkiln_mode]"]:checked').val() === 'venue';
+                $('.wfea-ek-organiser-row').toggle(!venue);
+                $('.wfea-ek-venue-row').toggle(venue);
+            }
+            $(document).on('change', 'input[name="widget-for-eventbrite-api-settings[eventkiln_mode]"]', wfeaEkMode);
+            wfeaEkMode();
+
             $(document).on('click', '.wfea_notice .notice-dismiss', function (event) {
                 let data = {
                     action: 'wfea_dismiss_notice',

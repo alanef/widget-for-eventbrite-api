@@ -36,6 +36,38 @@ class Eventbrite_Manager {
     private $status_token = false;
 
     /**
+     * What is rendering the current list (shortcode, block or elementor), for the notice's "used on".
+     */
+    private static $render_source = null;
+
+    /**
+     * Where a background refresh's list was shown, read back from the transient saved when it was scheduled.
+     */
+    private $async_source = null;
+
+    /**
+     * Start recording what renders the list. Only the outermost caller sets it: an Elementor widget
+     * renders through the shortcode, and is reported as the widget.
+     *
+     * @param string $via shortcode, block or elementor.
+     *
+     * @return bool Whether this call set it, to pass to end_render_source().
+     */
+    public static function begin_render_source( $via ) {
+        if ( null !== self::$render_source ) {
+            return false;
+        }
+        self::$render_source = $via;
+        return true;
+    }
+
+    public static function end_render_source( $began ) {
+        if ( $began ) {
+            self::$render_source = null;
+        }
+    }
+
+    /**
      * The class constructor.
      *
      * @access public
@@ -43,6 +75,14 @@ class Eventbrite_Manager {
     public function __construct() {
         // Assign our instance.
         self::$instance = $this;
+    }
+
+    /**
+     * How long a background refresh keeps where its list is shown: two refresh cycles, so it lasts
+     * while the action keeps rescheduling and goes soon after it stops.
+     */
+    private static function source_ttl() {
+        return 2 * max( HOUR_IN_SECONDS, (int) apply_filters( 'wfea_eventbrite_cache_expiry', DAY_IN_SECONDS ) );
     }
 
     /**
@@ -549,16 +589,111 @@ class Eventbrite_Manager {
         return ( is_array( $status ) ? $status : array() );
     }
 
+    /**
+     * Record a failed call. A repeat failure of the same key updates its entry, so a dismissal and the
+     * pages it was used on are kept; a success removes the entry (record_success), so the next failure
+     * after that is new and shows again.
+     */
     private function record_failure( $error ) {
         $status = $this->get_status();
         $key = $this->status_key();
-        $status[$key] = array(
+        $entry = ( isset( $status[$key] ) && is_array( $status[$key] ) ? $status[$key] : array() );
+        $where = ( isset( $entry['where'] ) && is_array( $entry['where'] ) ? $entry['where'] : array() );
+        $source = ( $this->async_source ? $this->async_source : $this->failure_source() );
+        if ( $source ) {
+            $where = array_filter( $where, function ( $seen ) use($source) {
+                if ( !empty( $source['post_id'] ) ) {
+                    return empty( $seen['post_id'] ) || (int) $seen['post_id'] !== (int) $source['post_id'];
+                }
+                return empty( $seen['url'] ) || $seen['url'] !== $source['url'];
+            } );
+            array_unshift( $where, $source );
+            $where = array_slice( array_values( $where ), 0, 3 );
+        }
+        $status[$key] = array_merge( $entry, array(
             'error'       => Utilities::get_instance()->get_api_error_string( $error ),
             'at'          => time(),
             'label'       => $this->token_label(),
+            'in_settings' => $this->token_in_settings(),
+            'where'       => $where,
             'backup_from' => 0,
-        );
+        ) );
         update_option( self::STATUS_OPTION, $status, false );
+    }
+
+    /**
+     * Where the failing list is shown: the post and the path, and what rendered it.
+     *
+     * @return array|null { post_id, url, via }, or null when there is nothing to say.
+     */
+    private function failure_source() {
+        $via = self::$render_source;
+        $post_id = 0;
+        $url = '';
+        if ( wp_doing_ajax() || defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+            // The details pop-up and calendar call back from the page, so the page is the referrer. The
+            // caller sets the referrer, so only a post that shows a list is named, and never its path.
+            $referer = wp_get_referer();
+            if ( $referer ) {
+                if ( false !== strpos( $referer, '/wp-admin/' ) ) {
+                    // The block editor's preview: post.php?post=ID&action=edit.
+                    $query = array();
+                    wp_parse_str( (string) wp_parse_url( $referer, PHP_URL_QUERY ), $query );
+                    $post_id = ( isset( $query['post'] ) ? absint( $query['post'] ) : 0 );
+                } else {
+                    $post_id = url_to_postid( $referer );
+                }
+                if ( !self::post_shows_list( $post_id ) ) {
+                    $post_id = 0;
+                }
+            }
+            if ( null === $via ) {
+                $via = 'popup';
+            }
+        } elseif ( wp_doing_cron() ) {
+            return null;
+        } else {
+            if ( is_404() ) {
+                // Random paths from bots would push the real pages out of the list.
+                return null;
+            }
+            // get_the_ID() on an archive is whatever post the loop left behind.
+            $post_id = ( is_singular() ? (int) get_queried_object_id() : 0 );
+            if ( isset( $_SERVER['REQUEST_URI'] ) ) {
+                // Parsed as a path on this site, so '//host/x' is not read as another host.
+                $request = esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) );
+                $url = (string) wp_parse_url( home_url( '/' . ltrim( $request, '/' ) ), PHP_URL_PATH );
+            }
+        }
+        // A path on this site only: '//host/x' would otherwise become a link to another site.
+        $url = ( '' === $url ? '' : '/' . ltrim( $url, '/' ) );
+        if ( !$post_id && '' === $url ) {
+            return null;
+        }
+        return array(
+            'post_id' => (int) $post_id,
+            'url'     => $url,
+            'via'     => ( null === $via ? '' : (string) $via ),
+        );
+    }
+
+    /**
+     * Whether a post holds one of this plugin's lists: the shortcode, a block or the Elementor widget.
+     *
+     * @param int $post_id Post ID.
+     *
+     * @return bool
+     */
+    private static function post_shows_list( $post_id ) {
+        $post = ( $post_id ? get_post( $post_id ) : null );
+        if ( !$post ) {
+            return false;
+        }
+        if ( has_shortcode( $post->post_content, 'wfea' ) || false !== strpos( $post->post_content, '<!-- wp:widget-for-eventbrite-api/' ) ) {
+            return true;
+        }
+        $elementor = get_post_meta( $post->ID, '_elementor_data', true );
+        return is_string( $elementor ) && false !== strpos( $elementor, '"widgetType":"eventbrite-widget"' );
     }
 
     private function record_backup_in_use( $fetched_at ) {
@@ -604,51 +739,204 @@ class Eventbrite_Manager {
     }
 
     /**
+     * Whether every key the call used is in Settings. A key that is not was typed into a shortcode,
+     * block or widget, and has to be changed there.
+     */
+    private function token_in_settings() {
+        $options = get_option( 'widget-for-eventbrite-api-settings', array() );
+        $saved = array();
+        if ( isset( $options['key'] ) && is_array( $options['key'] ) ) {
+            foreach ( $options['key'] as $api_key ) {
+                if ( is_array( $api_key ) && isset( $api_key['key'] ) ) {
+                    $saved[] = $api_key['key'];
+                }
+            }
+        }
+        foreach ( (array) $this->status_token as $token ) {
+            if ( !in_array( $token, $saved, true ) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The failures to report: not dismissed, and less than a month old (a key that is never called
+     * again stops being reported).
+     *
+     * @return array Entries keyed as in the status option.
+     */
+    private static function visible_failures() {
+        $status = get_option( self::STATUS_OPTION );
+        if ( !is_array( $status ) ) {
+            return array();
+        }
+        return array_filter( $status, function ( $failure ) {
+            return is_array( $failure ) && empty( $failure['dismissed'] ) && !empty( $failure['at'] ) && time() - (int) $failure['at'] <= MONTH_IN_SECONDS;
+        } );
+    }
+
+    /**
+     * Dismiss every failure the notice shows. A dismissed key stays hidden while it keeps failing; it
+     * shows again only after a call with it succeeds and it then fails again.
+     *
+     * @param string $nonce The nonce from the dismiss link.
+     *
+     * @return bool Whether the dismissal was allowed and made.
+     */
+    public static function dismiss_failures( $nonce ) {
+        if ( !current_user_can( 'install_plugins' ) || !wp_verify_nonce( $nonce, 'wfea_dismiss_eventbrite_status' ) ) {
+            return false;
+        }
+        $status = get_option( self::STATUS_OPTION );
+        if ( !is_array( $status ) ) {
+            return true;
+        }
+        foreach ( array_keys( self::visible_failures() ) as $key ) {
+            $status[$key]['dismissed'] = true;
+        }
+        update_option( self::STATUS_OPTION, $status, false );
+        return true;
+    }
+
+    /**
+     * The admin-post handler for the notice's "Dismiss all" link.
+     */
+    public static function handle_dismiss_failures() {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- this is the nonce, verified in dismiss_failures().
+        $nonce = ( isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '' );
+        if ( !self::dismiss_failures( $nonce ) ) {
+            wp_die( esc_html__( 'Sorry, you are not allowed to do that.', 'widget-for-eventbrite-api' ), 403 );
+        }
+        wp_safe_redirect( ( wp_get_referer() ? wp_get_referer() : admin_url() ) );
+        exit;
+    }
+
+    /**
      * Tell admins when Eventbrite calls are failing, as visitors are shown saved events instead.
+     * One notice, one row per API key, with the pages each key is used on.
      */
     public static function admin_notice() {
         if ( !Admin::can_display_admin_notice() ) {
             return;
         }
-        $status = get_option( self::STATUS_OPTION );
-        if ( !is_array( $status ) ) {
+        $failures = self::visible_failures();
+        if ( empty( $failures ) ) {
             return;
         }
-        $format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
-        foreach ( $status as $failure ) {
-            // A key removed from the settings never succeeds again, so stop reporting it after a month.
-            if ( empty( $failure['at'] ) || time() - $failure['at'] > MONTH_IN_SECONDS ) {
-                continue;
-            }
-            if ( !empty( $failure['backup_from'] ) ) {
-                $fallback = sprintf( 
-                    /* translators: %s: date and time */
-                    esc_html__( 'Visitors are being shown the events fetched on %s.', 'widget-for-eventbrite-api' ),
-                    esc_html( wp_date( $format, $failure['backup_from'] ) )
-                 );
-            } else {
-                $fallback = esc_html__( 'Lists using this key show no events until a call succeeds.', 'widget-for-eventbrite-api' );
-            }
-            printf(
-                '<div class="notice notice-warning"><p><strong>%1$s</strong> %2$s %3$s %4$s <a href="%5$s">%6$s</a></p></div>',
-                sprintf( 
-                    /* translators: %s: API key label */
-                    esc_html__( 'Display Eventbrite Events: Eventbrite events could not be refreshed for API key "%s".', 'widget-for-eventbrite-api' ),
-                    esc_html( $failure['label'] )
-                 ),
-                sprintf( 
-                    /* translators: 1: date and time, 2: error message */
-                    esc_html__( 'Last failure %1$s: %2$s.', 'widget-for-eventbrite-api' ),
-                    esc_html( wp_date( $format, $failure['at'] ) ),
-                    esc_html( rtrim( $failure['error'], '. ' ) )
-                 ),
-                $fallback,
-                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above
-                esc_html__( 'This clears by itself once a call succeeds.', 'widget-for-eventbrite-api' ),
-                esc_url( admin_url( 'options-general.php?page=widget-for-eventbrite-api-settings' ) ),
-                esc_html__( 'Check the API key settings', 'widget-for-eventbrite-api' )
-            );
+        $rows = array();
+        foreach ( $failures as $failure ) {
+            $rows[] = self::failure_row( $failure );
         }
+        $shown = array_slice( $rows, 0, 3 );
+        $hidden = array_slice( $rows, 3 );
+        echo '<div class="notice notice-warning wfea-eventbrite-status"><p><strong>';
+        echo esc_html( _n(
+            'Display Eventbrite Events: Eventbrite events could not be refreshed for this API key.',
+            'Display Eventbrite Events: Eventbrite events could not be refreshed for these API keys.',
+            count( $rows ),
+            'widget-for-eventbrite-api'
+        ) );
+        echo '</strong></p><ul>';
+        echo implode( '', $shown );
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in failure_row()
+        echo '</ul>';
+        if ( $hidden ) {
+            printf( 
+                '<details><summary>%s</summary><ul>%s</ul></details>',
+                /* translators: %d: number of further API keys */
+                esc_html( sprintf( _n(
+                    'Show %d more',
+                    'Show %d more',
+                    count( $hidden ),
+                    'widget-for-eventbrite-api'
+                ), count( $hidden ) ) ),
+                implode( '', $hidden )
+             );
+        }
+        printf(
+            '<p><a href="%1$s">%2$s</a> | <a href="%3$s">%4$s</a></p></div>',
+            esc_url( admin_url( 'options-general.php?page=widget-for-eventbrite-api-settings' ) ),
+            esc_html__( 'Check the API key settings', 'widget-for-eventbrite-api' ),
+            esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=wfea_dismiss_eventbrite_status' ), 'wfea_dismiss_eventbrite_status' ) ),
+            esc_html__( 'Dismiss all', 'widget-for-eventbrite-api' )
+        );
+    }
+
+    /**
+     * One escaped <li> for the notice.
+     */
+    private static function failure_row( $failure ) {
+        $format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+        $failure = array_merge( array(
+            'label' => '',
+            'error' => '',
+        ), $failure );
+        if ( !empty( $failure['backup_from'] ) ) {
+            $fallback = sprintf( 
+                /* translators: %s: date and time */
+                esc_html__( 'Visitors are being shown the events fetched on %s.', 'widget-for-eventbrite-api' ),
+                esc_html( wp_date( $format, (int) $failure['backup_from'] ) )
+             );
+        } else {
+            $fallback = esc_html__( 'Lists using this key show no events until a call succeeds.', 'widget-for-eventbrite-api' );
+        }
+        // Entries saved by older versions have no in_settings: a key named only by its last 4 characters was not in Settings.
+        $in_settings = ( isset( $failure['in_settings'] ) ? (bool) $failure['in_settings'] : 0 !== strpos( (string) $failure['label'], '…' ) );
+        if ( $in_settings ) {
+            $advice = esc_html__( 'This clears once a call with this key succeeds.', 'widget-for-eventbrite-api' );
+        } else {
+            $advice = esc_html__( 'This key is not in Settings: it is set on a shortcode, block or widget. Update or remove it there.', 'widget-for-eventbrite-api' );
+        }
+        $used = array();
+        if ( !empty( $failure['where'] ) && is_array( $failure['where'] ) ) {
+            foreach ( $failure['where'] as $where ) {
+                $used[] = self::where_link( $where );
+            }
+        }
+        $used = array_filter( $used );
+        return sprintf(
+            '<li><strong>%1$s</strong> %2$s %3$s %4$s%5$s</li>',
+            sprintf( 
+                /* translators: %s: API key label */
+                esc_html__( 'API key "%s".', 'widget-for-eventbrite-api' ),
+                esc_html( (string) $failure['label'] )
+             ),
+            sprintf( 
+                /* translators: 1: date and time, 2: error message */
+                esc_html__( 'Last failure %1$s: %2$s.', 'widget-for-eventbrite-api' ),
+                esc_html( wp_date( $format, (int) $failure['at'] ) ),
+                esc_html( rtrim( (string) $failure['error'], '. ' ) )
+             ),
+            $fallback,
+            $advice,
+            ( $used ? ' ' . esc_html__( 'Used on:', 'widget-for-eventbrite-api' ) . ' ' . implode( ', ', $used ) : '' )
+        );
+    }
+
+    /**
+     * An escaped link to where a key is used: the post's title with an edit link, or the page's path.
+     */
+    private static function where_link( $where ) {
+        $via_labels = array(
+            'shortcode' => __( 'shortcode', 'widget-for-eventbrite-api' ),
+            'block'     => __( 'block', 'widget-for-eventbrite-api' ),
+            'elementor' => __( 'Elementor widget', 'widget-for-eventbrite-api' ),
+            'popup'     => __( 'details pop-up or calendar', 'widget-for-eventbrite-api' ),
+        );
+        $via = ( !empty( $where['via'] ) && isset( $via_labels[$where['via']] ) ? ' (' . esc_html( $via_labels[$where['via']] ) . ')' : '' );
+        if ( !empty( $where['post_id'] ) && get_post( (int) $where['post_id'] ) ) {
+            $title = get_the_title( (int) $where['post_id'] );
+            $title = ( '' !== $title ? $title : sprintf( '#%d', (int) $where['post_id'] ) );
+            $edit = get_edit_post_link( (int) $where['post_id'], 'raw' );
+            $link = ( $edit ? sprintf( '<a href="%1$s">%2$s</a>', esc_url( $edit ), esc_html( $title ) ) : esc_html( $title ) );
+            return $link . $via;
+        }
+        if ( !empty( $where['url'] ) ) {
+            $path = '/' . ltrim( (string) $where['url'], '/' );
+            return sprintf( '<a href="%1$s">%2$s</a>', esc_url( home_url( $path ) ), esc_html( $path ) ) . $via;
+        }
+        return '';
     }
 
     private function call( $endpoint, $query_params = array(), $object_id = null ) {

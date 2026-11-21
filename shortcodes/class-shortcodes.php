@@ -8,6 +8,7 @@
 namespace WidgetForEventbriteAPI\Shortcodes;
 
 use WidgetForEventbriteAPI\FrontEnd\FrontEnd;
+use WidgetForEventbriteAPI\Includes\Eventbrite_Manager;
 defined( 'ABSPATH' ) || exit;
 class Shortcodes {
     /**
@@ -61,7 +62,13 @@ class Shortcodes {
         $front_end = new Frontend($this->plugin_name, $this->version, $this->utilities);
         $atts = $front_end->sanitize_atts( $sc_atts );
         $key_notice = '';
-        return $key_notice . $front_end->do_query_template( $atts ) . $debug_message;
+        $began = Eventbrite_Manager::begin_render_source( 'shortcode' );
+        try {
+            $output = $front_end->do_query_template( $atts );
+        } finally {
+            Eventbrite_Manager::end_render_source( $began );
+        }
+        return $key_notice . $output . $debug_message;
     }
 
     private function check_valid_att( $atts ) {

@@ -5,6 +5,7 @@ namespace WidgetForEventbriteAPI\Includes\Widgets\Elementor;
 use Elementor\Widget_Base;
 use Elementor\Controls_Manager;
 use WidgetForEventbriteAPI\Admin\Admin_Settings;
+use WidgetForEventbriteAPI\Includes\Eventbrite_Manager;
 use WidgetForEventbriteAPI\Includes\Utilities;
 use WidgetForEventbriteAPI\Includes\Widgets\Elementor\Eventbrite_Widget_Elementor_Helpers;
 defined( 'ABSPATH' ) || die;
@@ -380,7 +381,12 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
 			<?php 
         $style = $widget_helpers->get_style_string( $settings );
         $shortcode_string = '[wfea css_class="wfea-blocks" style="' . $widget_helpers->get_style_string( $settings ) . '" ' . $shortcode_atts . ']';
-        echo do_shortcode( $shortcode_string );
+        $began = Eventbrite_Manager::begin_render_source( 'elementor' );
+        try {
+            echo do_shortcode( $shortcode_string );
+        } finally {
+            Eventbrite_Manager::end_render_source( $began );
+        }
         ?>
         </div>
 		<?php 

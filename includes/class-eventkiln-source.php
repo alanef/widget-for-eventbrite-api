@@ -54,7 +54,19 @@ class EventKiln_Source {
 	/** Where every live site gets its EventKiln events. */
 	const DEFAULT_URL = 'https://eventkiln.com';
 
+	/** Events of the organisation an API key belongs to. */
+	const MODE_ORGANISER = 'organiser';
+
+	/** One venue's public feed: every organiser's events there, no key. */
+	const MODE_VENUE = 'venue';
+
 	private static $instance;
+
+	/** @var string ETag of the last response, exactly as EventKiln sent it. */
+	private $last_etag = '';
+
+	/** @var array|null The venue block from the last venue feed fetched. */
+	private $venue_block = null;
 
 	public static function get_instance() {
 		if ( null === self::$instance ) {
@@ -111,21 +123,60 @@ class EventKiln_Source {
 	}
 
 	/**
-	 * @return array{url: string, key: string}
+	 * @return array{url: string, key: string, mode: string, venue: string}
 	 */
 	public function get_settings() {
 		$options = get_option( 'widget-for-eventbrite-api-settings', Admin_Settings::option_defaults( 'widget-for-eventbrite-api-settings' ) );
+		$mode    = ( isset( $options['eventkiln_mode'] ) && self::MODE_VENUE === $options['eventkiln_mode'] ) ? self::MODE_VENUE : self::MODE_ORGANISER;
 
 		return array(
-			'url' => self::effective_url( isset( $options['eventkiln_url'] ) ? (string) $options['eventkiln_url'] : '' ),
-			'key' => isset( $options['eventkiln_key'] ) ? (string) $options['eventkiln_key'] : '',
+			'url'   => self::effective_url( isset( $options['eventkiln_url'] ) ? (string) $options['eventkiln_url'] : '' ),
+			// In venue mode the key is kept, so switching back needs no new key, but never used.
+			'key'   => self::MODE_ORGANISER === $mode && isset( $options['eventkiln_key'] ) ? (string) $options['eventkiln_key'] : '',
+			'mode'  => $mode,
+			'venue' => self::MODE_VENUE === $mode && isset( $options['eventkiln_venue'] ) ? self::sanitize_venue( $options['eventkiln_venue'] ) : '',
 		);
 	}
 
 	public function is_configured() {
 		$settings = $this->get_settings();
 
-		return '' !== $settings['key'];
+		return self::MODE_VENUE === $settings['mode'] ? '' !== $settings['venue'] : '' !== $settings['key'];
+	}
+
+	/**
+	 * Whether this site shows one venue's public feed (no key) rather than an organisation's events.
+	 */
+	public function is_venue_mode() {
+		return self::MODE_VENUE === $this->get_settings()['mode'];
+	}
+
+	/**
+	 * What the cached events were fetched from. Changing the EventKiln site, the mode or the venue
+	 * changes it, so events from the old feed are never shown.
+	 */
+	public function source_id( $settings = null ) {
+		$settings = null === $settings ? $this->get_settings() : $settings;
+
+		return self::MODE_VENUE === $settings['mode'] ? $settings['url'] . '#venue=' . $settings['venue'] : $settings['url'];
+	}
+
+	/**
+	 * A venue's EventKiln name (the end of its page address), or '' if it isn't one. A pasted
+	 * venue page address is accepted.
+	 */
+	public static function sanitize_venue( $venue ) {
+		$venue = trim( (string) $venue );
+		if ( preg_match( '#/venues/([^/?\#]+)#i', $venue, $m ) ) {
+			$venue = $m[1];
+		}
+		$venue = strtolower( $venue );
+
+		return preg_match( '/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $venue ) && strlen( $venue ) <= 191 ? $venue : '';
+	}
+
+	public static function venue_feed_url( $url, $venue ) {
+		return $url . '/api/v1/public/venues/' . rawurlencode( $venue ) . '/events';
 	}
 
 	/**
@@ -190,61 +241,116 @@ class EventKiln_Source {
 	 *
 	 * @return true|WP_Error
 	 */
-	public function refresh( $url = null, $key = null ) {
-		list( $url, $key ) = $this->resolve_credentials( $url, $key );
-		if ( '' === $url || '' === $key ) {
+	public function refresh( $url = null, $key = null, $venue = null ) {
+		if ( null === $url && null === $key && null === $venue ) {
+			$settings = $this->get_settings();
+		} else {
+			$venue    = null === $venue ? '' : self::sanitize_venue( $venue );
+			$settings = array(
+				'url'   => null === $url ? $this->get_settings()['url'] : $url,
+				'key'   => '' === $venue && null !== $key ? $key : '',
+				'mode'  => '' === $venue ? self::MODE_ORGANISER : self::MODE_VENUE,
+				'venue' => $venue,
+			);
+		}
+		$url      = $settings['url'];
+		$key      = $settings['key'];
+		$is_venue = self::MODE_VENUE === $settings['mode'];
+		if ( '' === $url || ( $is_venue ? '' === $settings['venue'] : '' === $key ) ) {
 			return new WP_Error( 'wfea-eventkiln-not-configured', esc_html__( 'EventKiln is not set up.', 'widget-for-eventbrite-api' ) );
 		}
+		$source_id = $this->source_id( $settings );
+		$endpoint  = $is_venue ? self::venue_feed_url( $url, $settings['venue'] ) : $url . '/api/v1/events';
+		// A venue's public feed only has public events. It ignores status for now; once it takes it,
+		// cancelled events at the venue come back too and show as cancelled, as the organiser's do.
+		$common   = $is_venue ? array(
+			'status'   => 'published,cancelled',
+			'per_page' => 100,
+		) : array(
+			'status'     => 'published,cancelled',
+			'visibility' => 'public',
+			'per_page'   => 100,
+		);
+		$previous = get_option( self::CACHE_OPTION );
+		// Send back the ETag of the last fetch from this same feed, exactly as it came.
+		$etag = ( is_array( $previous ) && isset( $previous['source'], $previous['etag'], $previous['events'] ) && $previous['source'] === $source_id && is_array( $previous['events'] ) ) ? (string) $previous['etag'] : '';
 
 		// Cancelled events are kept so lists can show them as cancelled, as Eventbrite's are.
-		$now    = gmdate( 'Y-m-d\TH:i:s\Z' );
-		$events = $this->fetch_events(
-			$url,
-			$key,
-			array(
-				'ends_after' => $now,
-				'sort'       => 'starts_at',
-			)
+		// The boundary is the start of the UTC day, not this second, so the request is the same
+		// all day and EventKiln can answer 304 to the ETag. Events that ended earlier today come
+		// back too, and are shown as ended (or left out) by the status worked out at display time.
+		$now    = gmdate( 'Y-m-d\T00:00:00\Z' );
+		$fetch  = array(
+			'ends_after' => $now,
+			'sort'       => 'starts_at',
 		);
+		$events = $this->fetch_events( $endpoint, $url, $key, array_merge( $common, $fetch ), $etag, $is_venue );
 		if ( is_wp_error( $events ) ) {
+			// Gone or never there: the venue has no feed, so its old events go too.
+			if ( $is_venue && 'wfea-eventkiln-http-404' === $events->get_error_code() && is_array( $previous ) && isset( $previous['source'] ) && $previous['source'] === $source_id ) {
+				delete_option( self::CACHE_OPTION );
+				Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
+			}
+
 			return $events;
 		}
-		$past = null;
+		$new_etag = $events['etag'];
+		$events   = null === $events['events'] ? $previous['events'] : $events['events'];
+		$past     = null;
 		if ( $this->past_wanted() ) {
 			// Newest first, so the page limit drops the oldest.
 			$past = $this->fetch_events(
+				$endpoint,
 				$url,
 				$key,
-				array(
-					'ends_before' => $now,
-					'sort'        => '-starts_at',
-				)
+				array_merge(
+					$common,
+					array(
+						'ends_before' => $now,
+						'sort'        => '-starts_at',
+					)
+				),
+				'',
+				$is_venue
 			);
 			if ( is_wp_error( $past ) ) {
 				return $past;
 			}
+			$past = $past['events'];
 		}
 
-		$organisation = $this->get_organisation( $url, $key );
-		$org_name     = ( ! is_wp_error( $organisation ) && isset( $organisation['name'] ) ) ? $organisation['name'] : '';
+		if ( $is_venue ) {
+			$venue_block = $this->venue_block;
+			if ( null === $venue_block && is_array( $previous ) && isset( $previous['venue'] ) ) {
+				$venue_block = $previous['venue'];
+			}
+			$org_name = is_array( $venue_block ) && isset( $venue_block['name'] ) ? (string) $venue_block['name'] : '';
+		} else {
+			$venue_block  = null;
+			$organisation = $this->get_organisation( $url, $key );
+			$org_name     = ( ! is_wp_error( $organisation ) && isset( $organisation['name'] ) ) ? $organisation['name'] : '';
+		}
 
-		$previous = get_option( self::CACHE_OPTION );
 		update_option(
 			self::CACHE_OPTION,
 			array(
-				'source'       => $url,
+				'source'       => $source_id,
 				'fetched_at'   => time(),
+				// The organisation's name, or in venue mode the venue's.
 				'organisation' => $org_name,
+				'venue'        => $venue_block,
 				'events'       => $events,
 				// Null when no list has asked for past events.
 				'past_events'  => $past,
+				'etag'         => $new_etag,
 			),
 			false
 		);
 
 		// Purge page caches only when what visitors would see has actually changed.
 		$previous_past = ( is_array( $previous ) && isset( $previous['past_events'] ) ) ? $previous['past_events'] : null;
-		if ( ! is_array( $previous ) || ! isset( $previous['events'] ) || $previous['events'] !== $events || $previous_past !== $past || $previous['source'] !== $url ) {
+		if ( ! is_array( $previous ) || ! isset( $previous['events'] ) || $previous['events'] !== $events || $previous_past !== $past || $previous['source'] !== $source_id
+			|| ( isset( $previous['venue'] ) ? $previous['venue'] : null ) !== $venue_block ) {
 			Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
 		}
 
@@ -259,32 +365,44 @@ class EventKiln_Source {
 	/**
 	 * Fetch every page of one events list.
 	 *
-	 * @param string $url  EventKiln address.
-	 * @param string $key  API key.
-	 * @param array  $args Query args added to the common ones.
+	 * @param string $endpoint The list's API address.
+	 * @param string $url      EventKiln address.
+	 * @param string $key      API key ('' for a venue's public feed).
+	 * @param array  $args     Query args.
+	 * @param string $etag     ETag of the last copy, sent back as it came. '' for none.
+	 * @param bool   $is_venue Venue mode: failures are also written to the debug log.
 	 *
-	 * @return array|WP_Error
+	 * @return array{events: array|null, etag: string}|WP_Error Events null when EventKiln says the
+	 *                                                          last copy is still current.
 	 */
-	private function fetch_events( $url, $key, $args ) {
-		$next   = add_query_arg(
-			array_merge(
-				array(
-					'status'     => 'published,cancelled',
-					'visibility' => 'public',
-					'per_page'   => 100,
-				),
-				$args
-			),
-			$url . '/api/v1/events'
-		);
-		$events = array();
-		$pages  = 0;
+	private function fetch_events( $endpoint, $url, $key, $args, $etag = '', $is_venue = false ) {
+		$next              = add_query_arg( $args, $endpoint );
+		$events            = array();
+		$pages             = 0;
+		$first_etag        = '';
+		$this->venue_block = null;
 		while ( $next && $pages < self::MAX_PAGES ) {
-			$response = $this->request( $next, $key );
+			$response = $this->request( $next, $key, 0 === $pages ? $etag : '' );
 			if ( is_wp_error( $response ) ) {
+				if ( 'wfea-eventkiln-not-modified' === $response->get_error_code() ) {
+					return array(
+						'events' => null,
+						'etag'   => $etag,
+					);
+				}
 				$this->record_failure( $response );
+				if ( $is_venue && defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- debug only, as asked for venue mode
+					error_log( 'Display Eventbrite Events: EventKiln venue feed not fetched (' . $response->get_error_code() . '): ' . wp_strip_all_tags( $response->get_error_message() ) );
+				}
 
 				return $response;
+			}
+			if ( 0 === $pages ) {
+				$first_etag = $this->last_etag;
+				if ( isset( $response['venue'] ) && is_array( $response['venue'] ) ) {
+					$this->venue_block = $response['venue'];
+				}
 			}
 			if ( ! empty( $response['data'] ) && is_array( $response['data'] ) ) {
 				$events = array_merge( $events, $response['data'] );
@@ -297,7 +415,12 @@ class EventKiln_Source {
 			$pages ++;
 		}
 
-		return $events;
+		return array(
+			'events' => $events,
+			// The first page's ETag only says whether the first page changed, so it is kept only
+			// when there was just the one page.
+			'etag'   => 1 === $pages ? $first_etag : '',
+		);
 	}
 
 	/**
@@ -392,19 +515,26 @@ class EventKiln_Source {
 		if ( ! is_array( $cache ) || ! isset( $cache['events'] ) || ! is_array( $cache['events'] ) ) {
 			return array();
 		}
-		$settings = $this->get_settings();
-		if ( isset( $cache['source'] ) && $cache['source'] !== $settings['url'] ) {
+		if ( isset( $cache['source'] ) && $cache['source'] !== $this->source_id() ) {
 			return array();
 		}
+		// A venue feed's events all happen at that venue: show the venue as EventKiln lists it,
+		// not each organiser's own wording for it.
+		$hall = ( isset( $cache['venue'] ) && is_array( $cache['venue'] ) ) ? $cache['venue'] : null;
+		// Each event's organiser is its own, never the venue.
+		$organisation = null === $hall && isset( $cache['organisation'] ) ? $cache['organisation'] : '';
 
 		$all = $cache['events'];
 		if ( $this->asks_for_past( $query_vars ) && ! empty( $cache['past_events'] ) && is_array( $cache['past_events'] ) ) {
 			$all = array_merge( $all, $cache['past_events'] );
 		}
 
-		$organisation = isset( $cache['organisation'] ) ? $cache['organisation'] : '';
-		$events       = array();
+		$events = array();
 		foreach ( $all as $raw ) {
+			if ( null !== $hall && is_array( $raw ) && empty( $raw['is_online'] ) ) {
+				// The hall's own details win; the organiser's notes for the event (access, travel) stay.
+				$raw['venue'] = array_merge( isset( $raw['venue'] ) && is_array( $raw['venue'] ) ? $raw['venue'] : array(), $hall );
+			}
 			$event = $this->map_event( $raw, $query_vars, $organisation );
 			if ( false !== $event && $this->matches_query( $event, $query_vars ) ) {
 				$events[] = $event;
@@ -590,7 +720,13 @@ class EventKiln_Source {
 	 * @return object
 	 */
 	private function map_organiser( $raw, $organisation ) {
-		$org = ( isset( $raw['organiser'] ) && is_array( $raw['organiser'] ) && ! empty( $raw['organiser']['name'] ) ) ? $raw['organiser'] : array( 'name' => $organisation );
+		if ( isset( $raw['organiser'] ) && is_array( $raw['organiser'] ) && ! empty( $raw['organiser']['name'] ) ) {
+			$org = $raw['organiser'];
+		} elseif ( '' === (string) $organisation && isset( $raw['organisation']['name'] ) && is_string( $raw['organisation']['name'] ) ) {
+			$org = array( 'name' => $raw['organisation']['name'] );
+		} else {
+			$org = array( 'name' => $organisation );
+		}
 
 		if ( ! empty( $org['description_html'] ) && is_string( $org['description_html'] ) ) {
 			$description = wp_kses_post( $org['description_html'] );
@@ -863,15 +999,21 @@ class EventKiln_Source {
 	/**
 	 * @return array|WP_Error Decoded JSON body.
 	 */
-	private function request( $url, $key ) {
-		$response = wp_remote_get(
+	private function request( $url, $key, $etag = '' ) {
+		$headers = array( 'Accept' => 'application/json' );
+		// A venue's public feed takes no key, so none is sent.
+		if ( '' !== $key ) {
+			$headers['Authorization'] = 'Bearer ' . $key;
+		}
+		if ( '' !== $etag ) {
+			$headers['If-None-Match'] = $etag;
+		}
+		$this->last_etag = '';
+		$response        = wp_remote_get(
 			$url,
 			array(
 				'timeout' => 20,
-				'headers' => array(
-					'Authorization' => 'Bearer ' . $key,
-					'Accept'        => 'application/json',
-				),
+				'headers' => $headers,
 			)
 		);
 		if ( is_wp_error( $response ) ) {
@@ -886,12 +1028,18 @@ class EventKiln_Source {
 		}
 
 		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( 304 === $code && '' !== $etag ) {
+			return new WP_Error( 'wfea-eventkiln-not-modified', '' );
+		}
 		$body = json_decode( wp_remote_retrieve_body( $response ), true );
 		if ( 200 === $code && is_array( $body ) ) {
+			$etag_header     = wp_remote_retrieve_header( $response, 'etag' );
+			$this->last_etag = is_string( $etag_header ) ? $etag_header : '';
+
 			return $body;
 		}
 
-		$detail = ( is_array( $body ) && ! empty( $body['message'] ) ) ? $body['message'] : '';
+		$detail = ( is_array( $body ) && isset( $body['message'] ) && is_string( $body['message'] ) ) ? $body['message'] : '';
 		switch ( $code ) {
 			case 401:
 				$message = esc_html__( 'EventKiln rejected the API key. It may have been revoked, or its creator may no longer be an admin.', 'widget-for-eventbrite-api' );
@@ -900,7 +1048,9 @@ class EventKiln_Source {
 				$message = esc_html__( 'The EventKiln API key is not allowed to read events (it needs events:read), or the organisation is suspended.', 'widget-for-eventbrite-api' );
 				break;
 			case 404:
-				$message = esc_html__( 'No EventKiln API was found at that address. Check the EventKiln site URL.', 'widget-for-eventbrite-api' );
+				$message = '' === $key && false !== strpos( $url, '/api/v1/public/venues/' )
+					? esc_html__( 'EventKiln has no venue by that name, or the venue no longer lists its events. Check the venue name.', 'widget-for-eventbrite-api' )
+					: esc_html__( 'No EventKiln API was found at that address. Check the EventKiln site URL.', 'widget-for-eventbrite-api' );
 				break;
 			case 429:
 				$message = esc_html__( 'EventKiln is rate limiting requests. DEE will try again later.', 'widget-for-eventbrite-api' );
