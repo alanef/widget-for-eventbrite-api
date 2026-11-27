@@ -111,6 +111,23 @@ class Core {
             ));
             update_option( 'widget-for-eventbrite-api-settings', $options );
         }
+        // One-off security upgrade steps, recorded by level so each runs once.
+        if ( (int) get_option( 'wfea_security_upgrade', 0 ) < 1 ) {
+            // Cached pages carry list signatures in the old form, which the feed and pop-up no longer
+            // accept, so purge them once. Late, so the shortcode is registered and pages can be found.
+            add_action( 'wp_loaded', function () {
+                Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
+                update_option( 'wfea_security_upgrade', 1, true );
+            } );
+        }
+        if ( (int) get_option( 'wfea_security_upgrade', 0 ) < 2 ) {
+            // Background refreshes scheduled by earlier versions kept the key in a transient named in the
+            // action. Remove those actions and transients; lists schedule new ones when next shown.
+            add_action( 'wp_loaded', function () {
+                self::remove_legacy_key_transients();
+                update_option( 'wfea_security_upgrade', 2, true );
+            }, 20 );
+        }
         $this->define_component_hooks();
         $this->define_endpoints_hooks();
         EventKiln_Source::get_instance()->hooks();
@@ -273,6 +290,36 @@ class Core {
             return $conflicting_shortcodes;
         } );
         add_shortcode( 'wfea', array($shortcodes, 'build_shortcode') );
+    }
+
+    /**
+     * Removes the background refresh actions scheduled before keys were named by reference, and the
+     * transients holding their keys: by name, so a persistent object cache is cleared too, then any
+     * left in the options table.
+     */
+    public static function remove_legacy_key_transients() {
+        global $wpdb;
+        if ( function_exists( 'as_get_scheduled_actions' ) ) {
+            $actions = as_get_scheduled_actions( array(
+                'hook'     => 'wfea_api_call',
+                'group'    => 'wfea',
+                'status'   => \ActionScheduler_Store::STATUS_PENDING,
+                'per_page' => -1,
+            ), 'ids' );
+            foreach ( $actions as $action_id ) {
+                $action = \ActionScheduler::store()->fetch_action( $action_id );
+                $args = $action->get_args();
+                if ( isset( $args[0]['params']['token'] ) ) {
+                    delete_transient( (string) $args[0]['params']['token'] );
+                    as_unschedule_all_actions( 'wfea_api_call', $args, 'wfea' );
+                }
+            }
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-off upgrade clean-up of our own rows
+        $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $wpdb->esc_like( '_transient_wfea_' ) . str_repeat( '_', 32 ) . $wpdb->esc_like( '_token' ), $wpdb->esc_like( '_transient_timeout_wfea_' ) . str_repeat( '_', 32 ) . $wpdb->esc_like( '_token' ) ) );
+        // Copies of the details button's settings, written by older versions and never read.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-off upgrade clean-up of our own rows
+        $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $wpdb->esc_like( '_transient_wfea_modal_args_' ) . '%', $wpdb->esc_like( '_transient_timeout_wfea_modal_args_' ) . '%' ) );
     }
 
 }

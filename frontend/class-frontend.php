@@ -115,6 +115,11 @@ class FrontEnd {
         return apply_filters( 'wfea_cal_locale', $locale );
     }
 
+    /**
+     * Longest pattern a list's settings can hold.
+     */
+    const PATTERN_MAX = 500;
+
     public function do_query_template( $atts, $content = null, $block = null ) {
         list( $query, $atts ) = $this->build_query( $atts );
         global $wfea_instance_counter;
@@ -165,7 +170,7 @@ class FrontEnd {
                     echo wp_kses_post( $err_msg );
                 }
             }
-            if ( $atts['debug'] ) {
+            if ( $atts['debug'] && current_user_can( 'edit_posts' ) ) {
                 echo wp_kses_post( $this->get_debug_output( $events ) );
             }
             $html .= ob_get_clean();
@@ -216,8 +221,14 @@ class FrontEnd {
         return $atts;
     }
 
-    //@TODO review with build_query_args_from_atts for missing new
-    public function build_query( $atts ) {
+    /**
+     * @param array $atts         list attributes
+     * @param bool  $from_request the attributes came from a request to a public endpoint, so the
+     *                            event ID is the signed one only, never one from the URL
+     *
+     * @return array
+     */
+    public function build_query( $atts, $from_request = false ) {
         // Query arguments.
         $query = array(
             'nopaging' => true,
@@ -278,78 +289,6 @@ class FrontEnd {
         }
         $query['thumb_original'] = $atts['thumb_original'];
         return array($query, $atts);
-    }
-
-    /**
-     * @param $initial_atts
-     *
-     * @return array
-     */
-    public function build_query_args_from_atts( $initial_atts ) {
-        // force default for short date to be true modal
-        if ( isset( $initial_atts['layout'] ) && 'short_date' == $initial_atts['layout'] ) {
-            if ( !isset( $initial_atts['long_description_modal'] ) ) {
-                $initial_atts['long_description_modal'] = 'true';
-            }
-        }
-        $sc_atts = shortcode_atts( self::default_args( $initial_atts ), $initial_atts, 'wfea' );
-        $atts = array();
-        $atts['booknow'] = $this->atts_bool( $sc_atts['booknow'] );
-        $atts['booknow_text'] = wp_kses_post( urldecode( $sc_atts['booknow_text'] ) );
-        $atts['cssid'] = sanitize_html_class( $sc_atts['cssid'] );
-        $atts['css_class'] = sanitize_html_class( $sc_atts['css_class'] );
-        $atts['date'] = $this->atts_bool( $sc_atts['date'] );
-        $atts['debug'] = $this->atts_bool( $sc_atts['debug'] );
-        $atts['display_private'] = false;
-        $atts['excerpt'] = $this->atts_bool( $sc_atts['excerpt'] );
-        $atts['layout'] = sanitize_text_field( $sc_atts['layout'] );
-        $atts['length'] = (int) $sc_atts['length'];
-        $atts['limit'] = (int) $sc_atts['limit'];
-        $atts['newtab'] = $this->atts_bool( $sc_atts['newtab'] );
-        $atts['order_by'] = sanitize_text_field( $sc_atts['order_by'] );
-        $atts['readmore'] = $this->atts_bool( $sc_atts['readmore'] );
-        $atts['readmore_text'] = wp_kses_post( urldecode( $sc_atts['readmore_text'] ) );
-        $atts['status'] = sanitize_text_field( $sc_atts['status'] );
-        $atts['source'] = self::sanitize_source( $sc_atts['source'] );
-        $atts['thumb'] = $this->atts_bool( $sc_atts['thumb'] );
-        $atts['thumb_align'] = sanitize_text_field( $sc_atts['thumb_align'] );
-        $atts['thumb_default'] = esc_url( $sc_atts['thumb_default'] );
-        $atts['thumb_original'] = $this->atts_bool( $sc_atts['thumb_original'] );
-        $atts['thumb_width'] = (int) $sc_atts['thumb_width'];
-        $atts['widgetwrap'] = $this->atts_bool( $sc_atts['widgetwrap'] );
-        // Query arguments.
-        $query = array(
-            'nopaging' => true,
-            'limit'    => $atts['limit'],
-            'layout'   => $atts['layout'],
-        );
-        // Blocks and Elementor arrive here without sanitize_atts(), so check it again.
-        if ( isset( $atts['source'] ) && 'all' !== self::sanitize_source( $atts['source'] ) ) {
-            $query['source'] = self::sanitize_source( $atts['source'] );
-        }
-        if ( !empty( $atts['status'] ) ) {
-            $atts['status'] = strtolower( $atts['status'] );
-            $atts['status'] = str_replace( 'cancelled', 'canceled', $atts['status'] );
-            $query['status'] = $atts['status'];
-        }
-        if ( !empty( $atts['order_by'] ) ) {
-            if ( 'asc' === strtolower( $atts['order_by'] ) ) {
-                $query['order_by'] = 'start_asc';
-            } elseif ( 'desc' === strtolower( $atts['order_by'] ) ) {
-                $query['order_by'] = 'start_desc';
-            } elseif ( 'created_desc' === strtolower( $atts['order_by'] ) ) {
-                $query['order_by'] = 'created_desc';
-            } elseif ( 'created_asc' === strtolower( $atts['order_by'] ) ) {
-                $query['order_by'] = 'created_asc';
-            } elseif ( 'published_desc' === strtolower( $atts['order_by'] ) ) {
-                $query['order_by'] = 'published_desc';
-            } elseif ( 'published_asc' === strtolower( $atts['order_by'] ) ) {
-                $query['order_by'] = 'published_asc';
-            }
-        }
-        $query['thumb_original'] = $atts['thumb_original'];
-        $query['display_private'] = $atts['display_private'];
-        return array($atts, $query);
     }
 
     private function set_unset_args( $atts ) {
@@ -485,6 +424,22 @@ class FrontEnd {
             45,
             true
         );
+    }
+
+    /**
+     * The details pop-up. A read-only public endpoint with no nonce (it expired on cached pages, and
+     * it never kept anyone out). The settings that decide which events it may show come from the
+     * list's signed settings, or are the safe ones (DEE-333).
+     */
+    /**
+     * One Eventbrite event ID, or one EventKiln one (ek-123): what a link to a single event carries.
+     *
+     * @param string $id
+     *
+     * @return bool
+     */
+    public static function is_single_event_id( $id ) {
+        return 1 === preg_match( '/^(' . preg_quote( EventKiln_Source::ID_PREFIX, '/' ) . ')?[1-9][0-9]{0,19}$/', (string) $id );
     }
 
     /**

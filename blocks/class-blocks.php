@@ -44,21 +44,8 @@ class Blocks {
         return $metadata;
     }
 
-    public function add_rest_method( $endpoints ) {
-        if ( is_wp_version_compatible( '5.5' ) ) {
-            return $endpoints;
-        }
-        foreach ( $endpoints as $route => $handler ) {
-            if ( isset( $endpoints[$route][0] ) ) {
-                $endpoints[$route][0]['methods'] = [WP_REST_Server::READABLE, WP_REST_Server::CREATABLE];
-            }
-        }
-        return $endpoints;
-    }
-
     public function register_display_eventbrite() {
         add_filter( 'block_type_metadata', array($this, 'modify_block_attributes') );
-        add_filter( 'rest_endpoints', array($this, 'add_rest_method') );
         register_block_type( WIDGET_FOR_EVENTBRITE_API_PLUGIN_DIR . 'build/blocks/display-eventbrite-events', array(
             'render_callback' => array($this, 'render_block'),
         ) );
@@ -76,7 +63,7 @@ class Blocks {
         }
         $front_end = new Frontend($this->plugin_name, $this->version, $this->utilities);
         $atts = $this->remove_non_eb_keys( $atts );
-        $atts = $this->sanitize_block_strings( $front_end, $atts );
+        $atts = $this->sanitize_block_strings( $front_end, $atts, $block );
         $began = Eventbrite_Manager::begin_render_source( 'block' );
         try {
             $output = $front_end->do_query_template( $atts, $content, $block );
@@ -97,10 +84,14 @@ class Blocks {
      *
      * @return array
      */
-    private function sanitize_block_strings( $front_end, $atts ) {
+    private function sanitize_block_strings( $front_end, $atts, $block = null ) {
         $clean = $front_end->sanitize_atts( shortcode_atts( FrontEnd::default_args( $atts ), $atts, 'wfea' ) );
+        // WordPress only type-checks attributes the block declares; anything else arrives as written.
+        $declared = ( $block instanceof \WP_Block && $block->block_type ? (array) $block->block_type->attributes : array() );
         foreach ( $atts as $key => $value ) {
-            if ( is_string( $value ) && isset( $clean[$key] ) && is_string( $clean[$key] ) ) {
+            if ( !isset( $declared[$key] ) && array_key_exists( $key, $clean ) ) {
+                $atts[$key] = $clean[$key];
+            } elseif ( is_string( $value ) && isset( $clean[$key] ) && is_string( $clean[$key] ) ) {
                 $atts[$key] = $clean[$key];
             }
         }

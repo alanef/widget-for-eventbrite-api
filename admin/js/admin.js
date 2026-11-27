@@ -65,7 +65,7 @@
                 let nonce = jQuery(this).attr("data-nonce");
                 if (apikey) {
                     $.ajax({
-                        url: "https://www.eventbriteapi.com/v3/users/me/organizations/?token=" + apikey,
+                        url: "https://www.eventbriteapi.com/v3/users/me/organizations/?token=" + encodeURIComponent(apikey),
                         statusCode: {
                             401: function () {
                                 $('.api-key-result').replaceWith('<p class="api-key-result active error">' + wfea_data.StringInvalidAPI + '</p>');
@@ -100,7 +100,7 @@
                 const row = $(input).closest('.wfea-api-key-row');
 
                 $.ajax({
-                    url: "https://www.eventbriteapi.com/v3/users/me/organizations/?token=" + key
+                    url: "https://www.eventbriteapi.com/v3/users/me/organizations/?token=" + encodeURIComponent(key)
                 }).fail(function (jqXHR) {
                     // Responses arrive out of order while typing; ignore any for a value since replaced.
                     if (input.value !== key || 401 !== jqXHR.status) {
@@ -116,12 +116,13 @@
                     $(input).removeClass("invalid").addClass("valid");
                     row.find('.api-key-status').replaceWith('<p class="api-key-status connected">' + wfea_data.StringConnected + '</p>');
 
-                    row.find('.api-key-result').empty().append('<h4>' + wfea_data.StringOrganisations + '</h4>')
-                    var arrayLength = data.organizations.length;
-                    for (var i = 0; i < arrayLength; i++) {
-                        row.find('.api-key-result').append('<li class="api-key-org">' + data.organizations[i].name +
-                            ' ID: ' + data.organizations[i].id
-                            + '</li>');
+                    // Organisation names come from Eventbrite: insert them as text, never as markup.
+                    row.find('.api-key-result').empty().append($('<h4>').text(wfea_data.StringOrganisations));
+                    var organizations = (data && Array.isArray(data.organizations)) ? data.organizations : [];
+                    for (var i = 0; i < organizations.length; i++) {
+                        row.find('.api-key-result').append(
+                            $('<li class="api-key-org">').text(organizations[i].name + ' ID: ' + organizations[i].id)
+                        );
                     }
                 });
             };

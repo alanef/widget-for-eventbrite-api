@@ -198,6 +198,22 @@ class EventKiln_Source {
 	}
 
 	/**
+	 * HTTP request to EventKiln. eventkiln.com goes through the safe (public-address only) request functions;
+	 * only a development site's own EventKiln copy, which may be local, uses the unrestricted ones.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function http_request( $url, $args ) {
+		$host    = strtolower( (string) wp_parse_url( (string) $url, PHP_URL_HOST ) );
+		$default = strtolower( (string) wp_parse_url( self::DEFAULT_URL, PHP_URL_HOST ) );
+		if ( $host === $default || ! self::is_development_site() ) {
+			return wp_safe_remote_request( $url, $args );
+		}
+
+		return wp_remote_request( $url, $args );
+	}
+
+	/**
 	 * Normalise an owner-entered EventKiln address to its base URL, or '' if it isn't one.
 	 */
 	public static function sanitize_url( $url ) {
@@ -1009,9 +1025,10 @@ class EventKiln_Source {
 			$headers['If-None-Match'] = $etag;
 		}
 		$this->last_etag = '';
-		$response        = wp_remote_get(
+		$response        = self::http_request(
 			$url,
 			array(
+				'method'  => 'GET',
 				'timeout' => 20,
 				'headers' => $headers,
 			)

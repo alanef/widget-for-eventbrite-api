@@ -135,24 +135,6 @@ class Utilities {
                 'class' => true,
                 'value' => true,
             ),
-            'script' => array(
-                'type'    => true,
-                'src'     => true,
-                'charset' => true,
-                'async'   => true,
-                'defer'   => true,
-                'nonce'   => true,
-                'id'      => true,
-                'class'   => true,
-                0         => true,
-            ),
-            'style'  => array(
-                'type'  => true,
-                'id'    => true,
-                'class' => true,
-                'media' => true,
-                0       => true,
-            ),
         ) );
     }
 
@@ -326,6 +308,42 @@ class Utilities {
         return ( false === $output ? $fallback : $output );
     }
 
+    /**
+     * Where a key is saved in Settings (its index), so it can be named in stored data without
+     * storing the key itself.
+     *
+     * @param string $token an Eventbrite key
+     *
+     * @return int|null the index, or null if the key is not saved
+     */
+    public static function key_reference( $token ) {
+        $options = get_option( 'widget-for-eventbrite-api-settings' );
+        if ( !is_string( $token ) || '' === $token || empty( $options['key'] ) || !is_array( $options['key'] ) ) {
+            return null;
+        }
+        foreach ( $options['key'] as $index => $key ) {
+            if ( isset( $key['key'] ) && is_string( $key['key'] ) && hash_equals( $key['key'], $token ) ) {
+                return (int) $index;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The key saved in Settings at a reference from key_reference().
+     *
+     * @param mixed $reference
+     *
+     * @return string|null
+     */
+    public static function key_for_reference( $reference ) {
+        $options = get_option( 'widget-for-eventbrite-api-settings' );
+        if ( !is_int( $reference ) && !(is_string( $reference ) && ctype_digit( $reference )) ) {
+            return null;
+        }
+        return ( !empty( $options['key'][(int) $reference]['key'] ) && is_string( $options['key'][(int) $reference]['key'] ) ? $options['key'][(int) $reference]['key'] : null );
+    }
+
     public static function map_api_index_to_key( $index, $api_keys = array() ) {
         if ( empty( $api_keys ) ) {
             $options = get_option( 'widget-for-eventbrite-api-settings', Admin_Settings::option_defaults( 'widget-for-eventbrite-api-settings' ) );
@@ -379,8 +397,84 @@ class Utilities {
      * @return string
      */
     private static function list_settings_signature( $settings ) {
-        $canonical = wp_json_encode( array($settings['api_key'], $settings['display_private'], $settings['status']) );
-        return hash_hmac( 'sha256', 'wfea-list-settings|' . $canonical, wp_salt( 'auth' ) );
+        $values = array($settings['api_key'], $settings['display_private'], $settings['status']);
+        foreach ( self::SIGNED_QUERY_FIELDS as $field ) {
+            $values[] = ( isset( $settings[$field] ) ? $settings[$field] : '' );
+        }
+        $canonical = wp_json_encode( $values );
+        return hash_hmac( 'sha256', 'wfea-list-settings-2|' . $canonical, wp_salt( 'auth' ) );
+    }
+
+    /**
+     * The list attributes that decide which events are fetched from Eventbrite, and so are signed
+     * with the other protected settings.
+     */
+    const SIGNED_QUERY_FIELDS = array(
+        'organization_id',
+        'collection_id',
+        'eb_id',
+        'start_date_range_start',
+        'start_date_range_end',
+        'filter_title',
+        'filter_location',
+        'tags',
+        'filter_by_attrs'
+    );
+
+    /**
+     * Longest search text a visitor can send.
+     */
+    const SEARCH_TEXT_MAX = 100;
+
+    /**
+     * A visitor's search text as a pattern body that matches the text literally.
+     *
+     * @param string $text
+     *
+     * @return string
+     */
+    public static function search_text_pattern( $text ) {
+        $text = (string) $text;
+        $text = ( function_exists( 'mb_substr' ) ? mb_substr( $text, 0, self::SEARCH_TEXT_MAX ) : substr( $text, 0, self::SEARCH_TEXT_MAX ) );
+        return preg_quote( $text, '/' );
+    }
+
+    /**
+     * Signature over a list's own search, which is signed apart from the other settings: a visitor
+     * searching a calendar replaces the search and must not lose the rest of the signed set.
+     *
+     * @param string $search
+     *
+     * @return string
+     */
+    private static function search_signature( $search ) {
+        return hash_hmac( 'sha256', 'wfea-list-search-1|' . (string) $search, wp_salt( 'auth' ) );
+    }
+
+    private static function signed_field_value( $value ) {
+        if ( is_bool( $value ) || !is_scalar( $value ) ) {
+            return '';
+        }
+        return trim( (string) $value );
+    }
+
+    /**
+     * The protected settings as a request claims them.
+     *
+     * @param array $request raw request values
+     *
+     * @return array
+     */
+    private static function claimed_list_settings( $request ) {
+        $claimed = array(
+            'api_key'         => ( isset( $request['api_key'] ) && is_scalar( $request['api_key'] ) ? (string) $request['api_key'] : '' ),
+            'display_private' => ( self::is_true_setting( ( isset( $request['display_private'] ) ? $request['display_private'] : '' ) ) ? '1' : '' ),
+            'status'          => ( isset( $request['status'] ) && is_scalar( $request['status'] ) ? (string) $request['status'] : '' ),
+        );
+        foreach ( self::SIGNED_QUERY_FIELDS as $field ) {
+            $claimed[$field] = self::signed_field_value( ( isset( $request[$field] ) ? $request[$field] : '' ) );
+        }
+        return $claimed;
     }
 
     public function get_api_reference_from_key( $key ) {
@@ -897,6 +991,20 @@ class Utilities {
             $end = $start + HOUR_IN_SECONDS;
         }
         return array(gmdate( 'Ymd\\THis\\Z', $start ), gmdate( 'Ymd\\THis\\Z', $end ));
+    }
+
+    /**
+     * Venue and address fields are plain text: output them escaped, never as markup.
+     *
+     * @param mixed $value a venue or address field (the multi-line address is a list of lines)
+     *
+     * @return string
+     */
+    private static function venue_text( $value ) {
+        if ( is_array( $value ) ) {
+            $value = implode( ', ', array_filter( array_map( 'strval', array_filter( $value, 'is_scalar' ) ) ) );
+        }
+        return ( is_scalar( $value ) ? esc_html( (string) $value ) : '' );
     }
 
     /**

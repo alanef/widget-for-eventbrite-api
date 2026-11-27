@@ -54,36 +54,41 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
     }
 
     /**
+     * Converts the widget's settings to [wfea] attributes, as an array. The API key setting is a
+     * reference to a key saved in Settings and stays one.
+     *
      * @param array $attributes
      *
-     * @return string
-     * @since x.x
-     *
-     * @access public
-     *
+     * @return array
      */
-    public function array_to_shortcode_atts( $attributes ) {
+    public function settings_to_atts( $attributes ) {
         $attributes = $this->fill_defaults( $attributes );
-        $atts = '';
+        $widget_helpers = new Eventbrite_Widget_Elementor_Helpers();
+        $atts = array();
         foreach ( $attributes as $key => $value ) {
             if ( is_array( $value ) ) {
                 $value = implode( ',', $value );
             }
-            $key = esc_attr( $key );
-            $key = str_replace( 'wfea_', '', $key );
-            $value = esc_attr( $value );
+            if ( !is_scalar( $value ) ) {
+                continue;
+            }
+            $key = str_replace( 'wfea_', '', sanitize_key( $key ) );
+            $value = (string) $value;
             if ( 'show_end_time' === $key ) {
                 $value = ( $value === 'true' ? 'false' : 'true' );
             }
             if ( 'api_key' === $key ) {
-                $value = Utilities::map_api_index_to_key( $value );
+                $value = $widget_helpers->saved_key_reference( $value );
+                if ( '' === $value ) {
+                    continue;
+                }
             }
-            if ( "style" != $key ) {
-                // dont add style as it is added later
-                $atts .= "{$key}=\"{$value}\" ";
+            if ( 'style' !== $key ) {
+                // style is added later
+                $atts[$key] = $value;
             }
         }
-        return trim( $atts );
+        return $atts;
     }
 
     /**
@@ -361,9 +366,6 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
         }
         $widget_helpers = new Eventbrite_Widget_Elementor_Helpers();
         $settings = $this->get_settings_for_display();
-        if ( empty( $settings['wfea_api_key'] ) ) {
-            $settings['wfea_api_key'] = $widget_helpers->get_default_api_key();
-        }
         if ( empty( $settings['wfea_display_private'] ) ) {
             $settings['wfea_display_private'] = 'false';
         }
@@ -374,16 +376,17 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
             return strpos( $key, 'wfea_' ) !== false;
         }, ARRAY_FILTER_USE_KEY );
         $settings = array_filter( $settings );
-        $shortcode_atts = $this->array_to_shortcode_atts( $settings );
+        $atts = $this->settings_to_atts( $settings );
         ob_start();
         ?>
         <div class="wfea-preview wfea-elementor-widget">
 			<?php 
-        $style = $widget_helpers->get_style_string( $settings );
-        $shortcode_string = '[wfea css_class="wfea-blocks" style="' . $widget_helpers->get_style_string( $settings ) . '" ' . $shortcode_atts . ']';
+        $atts['css_class'] = 'wfea-blocks';
+        $atts['style'] = $widget_helpers->get_style_string( $settings );
         $began = Eventbrite_Manager::begin_render_source( 'elementor' );
         try {
-            echo do_shortcode( $shortcode_string );
+            echo $widget_helpers->render_wfea( $atts );
+            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
         } finally {
             Eventbrite_Manager::end_render_source( $began );
         }
@@ -392,7 +395,7 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
 		<?php 
         // Not passed through kses: this is the shortcode's own output, already escaped where it is built,
         // and the calendar's inline script carries JSON that kses rewrites into running code. The settings
-        // reach the shortcode through esc_attr and the style through sanitize_style_classes.
+        // reach the shortcode as an array, never a shortcode string, and the style through sanitize_style_classes.
         echo ob_get_clean();
         // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
     }

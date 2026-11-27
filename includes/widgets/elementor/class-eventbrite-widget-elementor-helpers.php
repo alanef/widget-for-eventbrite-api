@@ -32,30 +32,87 @@ class Eventbrite_Widget_Elementor_Helpers {
     }
 
     /**
-     * Converts array to shortcode attributes.
+     * Converts the editor's preview params to [wfea] attributes, as an array.
      *
      * @param array $attributes
      *
-     * @return string
-     * @since x.x
-     *
-     * @access public
-     *
+     * @return array
      */
-    public function array_to_shortcode_atts( $attributes ) {
-        $atts = '';
+    public function params_to_atts( $attributes ) {
+        $atts = array();
         foreach ( $attributes as $key => $value ) {
             if ( in_array( $key, array('style', 'set_style_venue', 'set_style_slider'), true ) ) {
                 continue;
             }
-            $key = esc_attr( $key );
-            $value = esc_attr( $value );
+            if ( is_array( $value ) ) {
+                $value = implode( ',', $value );
+            }
+            if ( !is_scalar( $value ) ) {
+                continue;
+            }
+            $key = sanitize_key( $key );
+            $value = (string) $value;
             if ( 'show_end_time' === $key ) {
                 $value = ( 'true' === $value ? 'false' : 'true' );
             }
-            $atts .= "{$key}=\"{$value}\" ";
+            if ( 'api_key' === $key ) {
+                $value = $this->saved_key_reference( $value );
+                if ( '' === $value ) {
+                    continue;
+                }
+            }
+            $atts[$key] = $value;
         }
-        return trim( $atts );
+        return $atts;
+    }
+
+    /**
+     * The reference (index) of a key saved in Settings, or '' when the value is not one. Lists are
+     * always given the reference, which is mapped to the key server-side, and never the key itself.
+     *
+     * @param mixed $value
+     *
+     * @return string
+     */
+    public function saved_key_reference( $value ) {
+        $value = ( is_scalar( $value ) ? trim( (string) $value ) : '' );
+        $options = get_option( 'widget-for-eventbrite-api-settings', Admin_Settings::option_defaults( 'widget-for-eventbrite-api-settings' ) );
+        return ( '' !== $value && ctype_digit( $value ) && is_array( $options['key'] ) && isset( $options['key'][(int) $value]['key'] ) ? $value : '' );
+    }
+
+    /**
+     * The saved key a reference points to, or the default key when the value is not a reference.
+     * The editor only ever sends references.
+     *
+     * @param string $reference
+     *
+     * @return string
+     */
+    public function key_for_reference( $reference ) {
+        $reference = $this->saved_key_reference( $reference );
+        return ( '' === $reference ? $this->get_default_api_key() : $this->utilities->map_api_index_to_key( $reference ) );
+    }
+
+    /**
+     * Renders [wfea] from an array of attributes, by calling the shortcode's handler directly.
+     * Settings are never written into a shortcode string for do_shortcode(): a "]" or "[" in a
+     * setting would end the shortcode early or start another one.
+     *
+     * @param array $atts
+     *
+     * @return string
+     */
+    public function render_wfea( $atts ) {
+        global $shortcode_tags;
+        if ( empty( $shortcode_tags['wfea'] ) || !is_callable( $shortcode_tags['wfea'] ) ) {
+            return '';
+        }
+        return (string) call_user_func(
+            $shortcode_tags['wfea'],
+            $atts,
+            '',
+            'wfea'
+        );
     }
 
     /**
@@ -196,8 +253,7 @@ class Eventbrite_Widget_Elementor_Helpers {
         if ( !current_user_can( 'edit_posts' ) ) {
             wp_die( -1 );
         }
-        $token = ( !empty( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '' );
-        $token = $this->utilities->map_api_index_to_key( $token );
+        $token = $this->key_for_reference( ( isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '' ) );
         wp_send_json( $this->get_organizations_list( $token ) );
     }
 
@@ -206,8 +262,7 @@ class Eventbrite_Widget_Elementor_Helpers {
         if ( !current_user_can( 'edit_posts' ) ) {
             wp_die( -1 );
         }
-        $token = ( !empty( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : $this->get_default_api_key() );
-        $token = $this->utilities->map_api_index_to_key( $token );
+        $token = $this->key_for_reference( ( isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '' ) );
         $args = array(
             'token' => $token,
         );
@@ -234,8 +289,7 @@ class Eventbrite_Widget_Elementor_Helpers {
 
     private function get_options( $option_type ) {
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified in calling public methods (send_organizers_for_key, send_venues_options).
-        $token = ( !empty( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '' );
-        $token = $this->utilities->map_api_index_to_key( $token );
+        $token = $this->key_for_reference( ( isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '' ) );
         $args = array();
         if ( !empty( $token ) ) {
             $args['token'] = $token;
@@ -650,30 +704,18 @@ class Eventbrite_Widget_Elementor_Helpers {
                 }
             }
         }
-        $shortcode_atts = '';
+        $atts = array();
         foreach ( $params as $key => $param ) {
             if ( $param ) {
-                if ( is_array( $param ) ) {
-                    $param = implode( ',', $param );
-                }
-                $shortcode_atts .= $this->array_to_shortcode_atts( array(
+                $atts += $this->params_to_atts( array(
                     $key => $param,
-                ) ) . ' ';
+                ) );
             }
         }
-        $options = get_option( 'widget-for-eventbrite-api-settings', Admin_Settings::option_defaults( 'widget-for-eventbrite-api-settings' ) );
-        if ( empty( $params['api_key'] ) ) {
-            if ( is_array( $options['key'] ) && !empty( $options['key'][0] ) ) {
-                $api_key = $this->utilities::map_api_index_to_key( 0, $options['key'] );
-            } else {
-                $api_key = $options['key'];
-            }
-        } else {
-            $api_key = $this->utilities::map_api_index_to_key( $params['api_key'], $options['key'] );
-        }
-        $shortcode_atts .= ' api_key=' . $api_key;
-        $style_set = $this->get_style_string( $params );
-        echo do_shortcode( '[wfea style="' . $style_set . '" ' . $shortcode_atts . ']' );
+        $atts['style'] = $this->get_style_string( $params );
+        // The shortcode's own output, escaped where it is built (as in the widget's render()).
+        echo $this->render_wfea( $atts );
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
         wp_die();
     }
 

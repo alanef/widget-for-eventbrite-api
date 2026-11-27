@@ -1392,15 +1392,28 @@ Additional shortcode options are available in the  paid for version<br><br>
             ?>
             </button>
             <script>
+                // The builder only needs the layout and plan. The site's private token is never sent off-site:
+                // the customer enters a token on the builder page themselves if they want their own events.
                 function wfea_demo_form() {
-                    document.body.innerHTML += '<form id="dynForm" action="https://fullworksplugins.com/products/widget-for-eventbrite/eventbrite-shortcode-demo" method="post" target="_blank"><input type="hidden" name="layout" value="<?php 
-            echo esc_attr( $layout );
-            ?>"><input type="hidden" name="plan" value="<?php 
-            echo esc_attr( $plan );
-            ?>"><input type="hidden" name="apikey" value="<?php 
-            echo esc_attr( $options['key'][0]['key'] );
-            ?>"><input type="hidden" name="useapi" value="Own API Private Token"></form>';
-                    document.getElementById("dynForm").submit();
+                    var form = document.createElement('form');
+                    form.action = 'https://fullworksplugins.com/products/widget-for-eventbrite/eventbrite-shortcode-demo';
+                    form.method = 'post';
+                    form.target = '_blank';
+                    var fields = {layout: <?php 
+            echo wp_json_encode( $layout );
+            ?>, plan: <?php 
+            echo wp_json_encode( $plan );
+            ?>};
+                    Object.keys(fields).forEach(function (name) {
+                        var input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = name;
+                        input.value = fields[name];
+                        form.appendChild(input);
+                    });
+                    document.body.appendChild(form);
+                    form.submit();
+                    form.remove();
                 }
             </script>
 			<?php 

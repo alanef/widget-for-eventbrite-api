@@ -128,6 +128,13 @@ class Eventbrite_Manager {
     }
 
     public function get_single_event( $params ) {
+        // Remember an event Eventbrite doesn't have for a while, so a link naming one doesn't call
+        // Eventbrite on every page load.
+        $miss = 'wfea_miss_' . md5( (( isset( $params['ID'] ) ? (string) $params['ID'] : '' )) . '|' . (( isset( $params['token'] ) ? (string) $params['token'] : '' )) );
+        $cached = get_transient( $miss );
+        if ( is_wp_error( $cached ) ) {
+            return $cached;
+        }
         $event = $this->request(
             'events',
             $params,
@@ -135,10 +142,24 @@ class Eventbrite_Manager {
             false
         );
         if ( is_wp_error( $event ) ) {
+            if ( self::is_not_found( $event ) ) {
+                // Only what the error message needs: not the whole response.
+                $res = $event->get_error_message();
+                set_transient( $miss, new WP_Error($event->get_error_code(), array(
+                    'body'     => (string) wp_remote_retrieve_body( $res ),
+                    'response' => array(
+                        'code'    => 404,
+                        'message' => (string) wp_remote_retrieve_response_message( $res ),
+                    ),
+                )), HOUR_IN_SECONDS );
+            }
             return $event;
         }
         $events = array();
-        if ( !empty( $event ) ) {
+        // Fetched by ID, so the list's status didn't select it: a draft only when the list asks for drafts.
+        $status = ( isset( $params['status'] ) && is_string( $params['status'] ) ? $params['status'] : 'live' );
+        $draft = is_object( $event ) && isset( $event->status ) && 'draft' === $event->status;
+        if ( !empty( $event ) && (!$draft || in_array( $status, array('all', 'draft'), true )) ) {
             $events[0] = $event;
             $events = array_map( array($this, 'map_event_keys'), $events );
         }
@@ -494,10 +515,9 @@ class Eventbrite_Manager {
                 if ( $serialized_request != $serialize_transient_bak ) {
                     Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
                 }
-            } else {
-                // if no backup then clear cache
-                Utilities::get_instance()->clear_all_caches_for_posts_with_shortcode();
             }
+            // No copy yet means this is the first fetch of this set, so no page shows older data
+            // from it. Purging every page here would let any new set of values empty the page cache.
             set_transient( $transient_name, $request, apply_filters( 'wfea_eventbrite_cache_expiry', DAY_IN_SECONDS ) );
             // save a copy for a month incase EB is unavailable and useful to tell if data changes for cache clearing
             set_transient( $transient_name . '_bak', $request, MONTH_IN_SECONDS );
@@ -516,7 +536,8 @@ class Eventbrite_Manager {
                     'error' => Utilities::get_instance()->get_api_error_string( $request ),
                 ), true ) );
             }
-            if ( 'wfea-no-api-key-set' !== $request->get_error_code() ) {
+            // An event Eventbrite doesn't have says nothing about the key, so it isn't a key failure.
+            if ( 'wfea-no-api-key-set' !== $request->get_error_code() && !('events' === $endpoint && self::is_not_found( $request )) ) {
                 $this->record_failure( $request );
             }
             // Go stale, never blank: serve the last good copy for any failure (a timeout, an Eventbrite
@@ -587,6 +608,19 @@ class Eventbrite_Manager {
     private function get_status() {
         $status = get_option( self::STATUS_OPTION );
         return ( is_array( $status ) ? $status : array() );
+    }
+
+    /**
+     * Whether a failed call was Eventbrite answering 404 (no such object). A failed call carries the
+     * response as its message (request_api).
+     *
+     * @param WP_Error $error The failed call.
+     *
+     * @return bool
+     */
+    private static function is_not_found( $error ) {
+        $res = $error->get_error_message();
+        return is_array( $res ) && 404 === (int) wp_remote_retrieve_response_code( $res );
     }
 
     /**
@@ -941,6 +975,13 @@ class Eventbrite_Manager {
 
     private function call( $endpoint, $query_params = array(), $object_id = null ) {
         global $wfea_fs;
+        // IDs are path segments: encode them, so a value can only ever name one object, never another path.
+        if ( null !== $object_id && false !== $object_id ) {
+            $object_id = rawurlencode( (string) $object_id );
+        }
+        if ( isset( $query_params['ID'] ) ) {
+            $query_params['ID'] = rawurlencode( (string) $query_params['ID'] );
+        }
         $endpoint_map = array(
             'user_owned_events' => 'organizations/' . $object_id . '/events',
             'organizations'     => 'users/me/organizations',

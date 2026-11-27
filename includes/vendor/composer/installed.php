@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'fullworks/widget-for-eventbrite-api',
-        'pretty_version' => 'v6.10.0',
-        'version' => '6.10.0.0',
-        'reference' => '049f47b3e92b1eb98085beddbb278819907b5fb2',
+        'pretty_version' => 'v6.10.1',
+        'version' => '6.10.1.0',
+        'reference' => 'fe6402b2aed09b6c4478ce15c36f1aa5757b05f5',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../../',
         'aliases' => array(),
@@ -69,9 +69,9 @@
             'dev_requirement' => false,
         ),
         'fullworks/widget-for-eventbrite-api' => array(
-            'pretty_version' => 'v6.10.0',
-            'version' => '6.10.0.0',
-            'reference' => '049f47b3e92b1eb98085beddbb278819907b5fb2',
+            'pretty_version' => 'v6.10.1',
+            'version' => '6.10.1.0',
+            'reference' => 'fe6402b2aed09b6c4478ce15c36f1aa5757b05f5',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../../',
             'aliases' => array(),

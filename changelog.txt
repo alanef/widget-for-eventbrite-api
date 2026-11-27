@@ -1,3 +1,8 @@
+= 6.10.1 =
+* Security: improved security
+* Fixed: administrators no longer see "This shortcode contains an Eventbrite key" above the Elementor widget when the key is saved only in Settings
+* Fixed: opening a page in the Elementor editor no longer logs a "WP_Scripts::add was called incorrectly" notice for the Display Eventbrite Events widget script
+
 = 6.10.0 =
 * Added: show the events at a venue from EventKiln, with no API key: choose "Venue" in the EventKiln settings and enter the venue's name from its EventKiln page
 * Fixed: the "events could not be refreshed" admin notice now groups old API keys, shows the page each one is used on, and can be dismissed
