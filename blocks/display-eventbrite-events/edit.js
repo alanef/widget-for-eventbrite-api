@@ -58,7 +58,9 @@ import {Toolbar} from '@wordpress/components';
 import {Fragment, useEffect, useRef} from '@wordpress/element';
 
 import '../common_scripts/attribute-filters.js';
-import './premium__only/filters.js';
+// The Pro editor controls (premium__only/filters.js) are a webpack entry of their own, loaded only by
+// Pro through Blocks::register_editor_filters__premium_only(). Importing them here would compile them
+// into this script, which the free build ships.
 
 /**
  * The edit function describes the structure of your block in the context of the

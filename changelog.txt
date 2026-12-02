@@ -1,3 +1,6 @@
+= 6.10.2 =
+* Changed: the free version no longer loads the styles and editor code of the Pro layouts
+
 = 6.10.1 =
 * Security: improved security
 * Fixed: administrators no longer see "This shortcode contains an Eventbrite key" above the Elementor widget when the key is saved only in Settings

@@ -185,8 +185,11 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
 
     public function get_upgrade_link( $message ) {
         $upgrade_html = '';
-        $upgrade_html .= '<a target="_blank" href="' . esc_url( $this->freemius->get_upgrade_url() ) . '">' . esc_html__( 'Upgrade ', 'widget-for-eventbrite-api' ) . ' <span class="dashicons dashicons-external"></span></a> ' . $message;
-        $upgrade_html .= esc_html__( 'See all options in our ', 'widget-for-eventbrite-api' ) . '<a target="_blank" href="https://fullworksplugins.com/products/widget-for-eventbrite/eventbrite-shortcode-demo/?mtm_campaign=elementor&mtm_kwd=side%20link">' . esc_html__( 'demo page (opens in new tab)', 'widget-for-eventbrite-api' ) . '</a> <span class="dashicons dashicons-external"></span>';
+        // Not the __premium_only guard: Freemius keeps the code after a negated one.
+        if ( !$this->freemius->can_use_premium_code() ) {
+            $upgrade_html .= '<a target="_blank" href="' . esc_url( $this->freemius->get_upgrade_url() ) . '">' . esc_html__( 'Upgrade ', 'widget-for-eventbrite-api' ) . ' <span class="dashicons dashicons-external"></span></a> ' . $message;
+            $upgrade_html .= esc_html__( 'See all options in our ', 'widget-for-eventbrite-api' ) . '<a target="_blank" href="https://fullworksplugins.com/products/widget-for-eventbrite/eventbrite-shortcode-demo/?mtm_campaign=elementor&mtm_kwd=side%20link">' . esc_html__( 'demo page (opens in new tab)', 'widget-for-eventbrite-api' ) . '</a> <span class="dashicons dashicons-external"></span>';
+        }
         return $upgrade_html;
     }
 
