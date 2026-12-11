@@ -70,29 +70,30 @@ class FrontEnd {
          */
         global $wfea_fs;
         $defaults = array(
-            'booknow'        => 'true',
-            'booknow_text'   => esc_html__( 'Register »', 'widget-for-eventbrite-api' ),
-            'cssid'          => '',
-            'css_class'      => '',
-            'date'           => 'true',
-            'debug'          => 'false',
-            'excerpt'        => 'true',
-            'layout'         => 'widget',
-            'length'         => 50,
-            'limit'          => 5,
-            'newtab'         => 'false',
-            'order_by'       => '',
-            'readmore'       => 'true',
-            'readmore_text'  => esc_html__( 'Read More »', 'widget-for-eventbrite-api' ),
-            'status'         => 'live',
-            'thumb'          => 'true',
-            'thumb_align'    => 'eaw-aligncenter',
-            'thumb_default'  => 'https://dummyimage.com/600x400/f0f0f0/ccc',
-            'thumb_original' => 'false',
-            'thumb_width'    => 300,
-            'widgetwrap'     => 'true',
-            'api_key'        => '',
-            'source'         => 'all',
+            'booknow'         => 'true',
+            'booknow_text'    => esc_html__( 'Register »', 'widget-for-eventbrite-api' ),
+            'cssid'           => '',
+            'css_class'       => '',
+            'date'            => 'true',
+            'debug'           => 'false',
+            'excerpt'         => 'true',
+            'layout'          => 'widget',
+            'length'          => 50,
+            'limit'           => 5,
+            'newtab'          => 'false',
+            'order_by'        => '',
+            'past_event_link' => 'true',
+            'readmore'        => 'true',
+            'readmore_text'   => esc_html__( 'Read More »', 'widget-for-eventbrite-api' ),
+            'status'          => 'live',
+            'thumb'           => 'true',
+            'thumb_align'     => 'eaw-aligncenter',
+            'thumb_default'   => 'https://dummyimage.com/600x400/f0f0f0/ccc',
+            'thumb_original'  => 'false',
+            'thumb_width'     => 300,
+            'widgetwrap'      => 'true',
+            'api_key'         => '',
+            'source'          => 'all',
         );
         // Allow plugins/themes developer to filter the default arguments.
         return apply_filters( 'eawp_shortcode_default_args', $defaults );
@@ -139,7 +140,7 @@ class FrontEnd {
                 if ( 'The OAuth token you provided was invalid.' == $error_string ) {
                     $error_string .= ': ' . esc_html__( 'API Key is invalid - this may happen when you change your Eventbrite login password - check plugin settings', 'widget-for-eventbrite-api' );
                 }
-                $html .= $admin_msg . '<div class="wfea error">' . $error_string . '</div>';
+                $html .= $admin_msg . '<div class="wfea error">' . esc_html( $error_string ) . '</div>';
                 if ( $atts['debug'] ) {
                     $html .= $this->get_debug_output( $events );
                 }
@@ -182,6 +183,16 @@ class FrontEnd {
     }
 
     public function sanitize_atts( $sc_atts ) {
+        // Every setting here is a single value: anything else falls back to the default (DEE-374).
+        $defaults = null;
+        foreach ( $sc_atts as $key => $value ) {
+            if ( null !== $value && !is_scalar( $value ) ) {
+                if ( null === $defaults ) {
+                    $defaults = self::default_args( $sc_atts );
+                }
+                $sc_atts[$key] = ( isset( $defaults[$key] ) && is_scalar( $defaults[$key] ) ? $defaults[$key] : '' );
+            }
+        }
         $atts = array();
         $atts['booknow'] = $this->atts_bool( $sc_atts['booknow'] );
         $atts['booknow_text'] = wp_kses_post( urldecode( $sc_atts['booknow_text'] ) );
@@ -196,6 +207,7 @@ class FrontEnd {
         $atts['limit'] = (int) $sc_atts['limit'];
         $atts['newtab'] = $this->atts_bool( $sc_atts['newtab'] );
         $atts['order_by'] = sanitize_text_field( $sc_atts['order_by'] );
+        $atts['past_event_link'] = $this->atts_bool( $sc_atts['past_event_link'] );
         $atts['readmore'] = $this->atts_bool( $sc_atts['readmore'] );
         $atts['readmore_text'] = wp_kses_post( urldecode( $sc_atts['readmore_text'] ) );
         $atts['status'] = sanitize_text_field( $sc_atts['status'] );
@@ -323,7 +335,7 @@ class FrontEnd {
             }
             $output .= '</ul>';
         }
-        return $output . '<pre>' . print_r( $events->api_results, true ) . '</pre>';
+        return $output . '<pre>' . esc_html( print_r( $events->api_results, true ) ) . '</pre>';
     }
 
     public function enqueue_scripts() {
@@ -427,9 +439,9 @@ class FrontEnd {
     }
 
     /**
-     * The details pop-up. A read-only public endpoint with no nonce (it expired on cached pages, and
-     * it never kept anyone out). The settings that decide which events it may show come from the
-     * list's signed settings, or are the safe ones (DEE-333).
+     * The details pop-up. A read-only public endpoint with no nonce (it expired on cached pages).
+     * The settings that decide which events it may show come from the list's signed settings, or
+     * are the defaults.
      */
     /**
      * One Eventbrite event ID, or one EventKiln one (ek-123): what a link to a single event carries.

@@ -9,6 +9,8 @@ if ( $data->utilities->get_element( 'thumb', $data->args ) ) {
 	<?php
 	$use_thumb_width = ( 'card' !== ( $data->event->layout_name ?? '' ) );
 	$thumb_width     = (int) $data->utilities->get_element( 'thumb_width', $data->args );
+	// An ended event with past_event_link="false" keeps its image, without the link.
+	$thumb_wrap      = $data->utilities->is_past_event_unlinked( $data->args ) ? '<span class="eaw-img %2$s"><img class="%2$s eaw-thumb eaw-default-thumb" src="%3$s" alt="%4$s" %5$s></span>' : '<a class="eaw-img %2$s" %1$s rel="bookmark" %6$s><img class="%2$s eaw-thumb eaw-default-thumb" src="%3$s" alt="%4$s" %5$s></a>';
 	?>
 	<div class="eaw-thumb-wrap"
 	     <?php if ( $use_thumb_width && $thumb_width ) : ?>style="max-width:<?php echo $thumb_width; ?>px"<?php endif; ?>>
@@ -17,7 +19,7 @@ if ( $data->utilities->get_element( 'thumb', $data->args ) ) {
                  // Check if post has post thumbnail.
                  if ( ! empty( $data->utilities->get_event_logo_url() ) ) {
 	                 // Thumbnails
-	                 printf( '<a class="eaw-img %2$s" %1$s rel="bookmark" %6$s><img class="%2$s eaw-thumb eaw-default-thumb" src="%3$s" alt="%4$s" %5$s></a>',
+	                 printf( $thumb_wrap,
 		                 $data->event->booknow,
 		                 esc_attr( $data->utilities->get_element( 'thumb_align', $data->args ) ),
 		                 esc_url( $data->utilities->get_event_logo_url() ),
@@ -28,7 +30,7 @@ if ( $data->utilities->get_element( 'thumb', $data->args ) ) {
 
 	                 // Display default image.
                  } elseif ( ! empty( $data->utilities->get_element( 'thumb_default', $data->args ) ) ) {
-	                 printf( '<a class="eaw-img %2$s" %1$s rel="bookmark" %6$s><img class="%2$s eaw-thumb eaw-default-thumb" src="%3$s" alt="%4$s" %5$s></a>',
+	                 printf( $thumb_wrap,
 		                 $data->event->booknow,
 		                 esc_attr( $data->utilities->get_element( 'thumb_align', $data->args ) ),
 		                 esc_url( $data->utilities->get_element( 'thumb_default', $data->args ) ),

@@ -754,6 +754,44 @@ class Utilities {
     }
 
     /**
+     * The past_event_link setting as given, or true when the settings don't include it.
+     *
+     * @param array|object $args display settings
+     *
+     * @return mixed
+     */
+    public function get_past_event_link( $args ) {
+        if ( is_object( $args ) ) {
+            return ( property_exists( $args, 'past_event_link' ) ? $args->past_event_link : true );
+        }
+        return ( is_array( $args ) && array_key_exists( 'past_event_link', $args ) ? $args['past_event_link'] : true );
+    }
+
+    /**
+     * Whether the current event has ended and past_event_link="false" asks for no links to its
+     * event page (title, image, Read more, View details). Book Now is left to past_event_button.
+     *
+     * @param array|object $args display settings
+     *
+     * @return bool
+     * @api
+     */
+    public function is_past_event_unlinked( $args ) {
+        if ( !in_array( $this->get_past_event_link( $args ), array(
+            false,
+            'false',
+            0,
+            '0',
+            'no',
+            'off'
+        ), true ) ) {
+            return false;
+        }
+        $status = ( isset( $this->get_event()->status ) ? $this->get_event()->status : '' );
+        return 'ended' === $status || 'completed' === $status;
+    }
+
+    /**
      * One of the ready-made links EventKiln sends with each event (calendar_url,
      * google_calendar_url, outlook_calendar_url, yahoo_calendar_url, map_url), or ''.
      *

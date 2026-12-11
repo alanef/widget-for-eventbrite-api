@@ -66,6 +66,7 @@ class Widget extends WP_Widget {
             'status_live'            => true,
             'status_ended'           => false,
             'status_started'         => false,
+            'past_event_link'        => true,
             'deduplicate'            => true,
             'order_by'               => 'start_asc',
         );
@@ -522,6 +523,28 @@ class Widget extends WP_Widget {
         ?>"/>
             </p>
 
+            <p>
+                <input class="checkbox" type="checkbox" <?php 
+        checked( $instance['past_event_link'], 1 );
+        ?>
+                       id="<?php 
+        echo esc_attr( $this->get_field_id( 'past_event_link' ) );
+        ?>"
+                       name="<?php 
+        echo esc_attr( $this->get_field_name( 'past_event_link' ) );
+        ?>"/>
+                <label for="<?php 
+        echo esc_attr( $this->get_field_id( 'past_event_link' ) );
+        ?>">
+							<?php 
+        esc_html_e( 'Link ended events to their event page', 'widget-for-eventbrite-api' );
+        ?>
+                </label>
+                <br><small><?php 
+        esc_html_e( 'Untick to remove the title, image, Read more and View details links from events that have ended. Book Now is not changed.', 'widget-for-eventbrite-api' );
+        ?></small>
+            </p>
+
         </div>
 
         <div class="clear"></div>
@@ -545,6 +568,7 @@ class Widget extends WP_Widget {
         $instance['date'] = ( isset( $new_instance['date'] ) ? (bool) $new_instance['date'] : false );
         $instance['readmore'] = ( isset( $new_instance['readmore'] ) ? (bool) $new_instance['readmore'] : false );
         $instance['readmore_text'] = sanitize_text_field( $new_instance['readmore_text'] );
+        $instance['past_event_link'] = ( isset( $new_instance['past_event_link'] ) ? (bool) $new_instance['past_event_link'] : false );
         $instance['booknow'] = ( isset( $new_instance['booknow'] ) ? (bool) $new_instance['booknow'] : false );
         $instance['booknow_text'] = sanitize_text_field( $new_instance['booknow_text'] );
         $instance['limit'] = intval( $new_instance['limit'] );
@@ -616,7 +640,7 @@ class Widget extends WP_Widget {
         if ( is_wp_error( $events->api_results ) ) {
             if ( current_user_can( 'manage_options' ) ) {
                 $error_string = $this->utilities->get_api_error_string( $events->api_results );
-                $html .= $admin_msg . '<div class="wfea error">' . $error_string . '</div>';
+                $html .= $admin_msg . '<div class="wfea error">' . esc_html( $error_string ) . '</div>';
             }
         } else {
             $template = 'layout_widget';

@@ -49,6 +49,10 @@
       "type": "boolean",
       "default": false
     },
+    "past_event_link": {
+      "type": "boolean",
+      "default": true
+    },
     "content": {
       "type": "boolean",
       "default": true

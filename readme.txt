@@ -3,7 +3,7 @@ Contributors: fullworks
 Tags: eventbrite, widget, events, eventbrite widget, eventbrite shortcode
 Requires at least: 5.9
 Tested up to: 7.2
-Stable tag: 6.10.2
+Stable tag: 6.11.0
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.txt
@@ -62,6 +62,7 @@ Tested on PHP up to 8.5
 * Book now option with a link direct to the event's ticket page.
 * Show EventKiln events alongside your Eventbrite events, or on their own
 * Decide if you want Eventbrite to open in a new tab, or not
+* Stop ended events linking to their event page: past_event_link="false" removes the title, image, Read more and View details links from events that have ended, including in the details pop-up. Book Now keeps its own Ended text setting
 * Easy to customise CSS.
 * Total of 22 options for the free version
 * Developer friendly custom designs using templates in ( child ) theme

@@ -1,3 +1,8 @@
+= 6.11.0 =
+* Added: past_event_link="false" removes the links to the event page (title, image, Read more and View details) from events that have ended
+* Security: improved security
+* Fixed: malformed requests no longer cause a fatal error
+
 = 6.10.2 =
 * Changed: the free version no longer loads the styles and editor code of the Pro layouts
 

@@ -375,6 +375,9 @@ class Eventbrite_Widget_Elementor extends Widget_Base {
         if ( empty( $settings['wfea_thumb'] ) ) {
             $settings['wfea_thumb'] = 'false';
         }
+        if ( array_key_exists( 'wfea_past_event_link', $settings ) && empty( $settings['wfea_past_event_link'] ) ) {
+            $settings['wfea_past_event_link'] = 'false';
+        }
         $settings = array_filter( $settings, function ( $key ) {
             return strpos( $key, 'wfea_' ) !== false;
         }, ARRAY_FILTER_USE_KEY );

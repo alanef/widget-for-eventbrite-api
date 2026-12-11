@@ -975,7 +975,7 @@ class Eventbrite_Manager {
 
     private function call( $endpoint, $query_params = array(), $object_id = null ) {
         global $wfea_fs;
-        // IDs are path segments: encode them, so a value can only ever name one object, never another path.
+        // IDs are path segments: encode each one.
         if ( null !== $object_id && false !== $object_id ) {
             $object_id = rawurlencode( (string) $object_id );
         }

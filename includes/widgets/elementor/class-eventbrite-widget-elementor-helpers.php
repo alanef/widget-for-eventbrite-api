@@ -468,6 +468,12 @@ class Eventbrite_Widget_Elementor_Helpers {
                             'wfea_layout!' => array('cal', 'cal_list'),
                         ),
                     ),
+                ), array(
+                    'name'  => 'wfea_past_event_link',
+                    'label' => __( 'Link Ended Events to their Event Page', 'widget-for-eventbrite-api' ),
+                    'args'  => array(
+                        'description' => __( 'Turn off to remove the title, image, Read more and View details links from events that have ended, in the list and in the details pop-up. Book Now is set by Past Events button text.', 'widget-for-eventbrite-api' ),
+                    ),
                 )),
             ),
             'filtering' => array(),
